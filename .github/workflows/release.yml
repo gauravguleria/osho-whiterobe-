@@ -36,7 +36,7 @@ jobs:
           : "${WHITE_ROBE_KEY_ALIAS:?Missing key alias}"
           : "${WHITE_ROBE_KEY_PASSWORD:?Missing key password}"
           umask 077
-          export WHITE_ROBE_KEYSTORE="$RUNNER_TEMP/white-robe.jks"
+          export WHITE_ROBE_KEYSTORE="$RUNNER_TEMP/white-robe.p12"
           trap 'rm -f "$WHITE_ROBE_KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$WHITE_ROBE_KEYSTORE"
           unset KEYSTORE_B64

@@ -17,6 +17,7 @@ android {
         release {
             if (System.getenv('WHITE_ROBE_KEYSTORE')) {
                 storeFile file(System.getenv('WHITE_ROBE_KEYSTORE'))
+                storeType 'PKCS12'
                 storePassword System.getenv('WHITE_ROBE_STORE_PASSWORD')
                 keyAlias System.getenv('WHITE_ROBE_KEY_ALIAS')
                 keyPassword System.getenv('WHITE_ROBE_KEY_PASSWORD')

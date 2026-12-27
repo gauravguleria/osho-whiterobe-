@@ -60,17 +60,33 @@ Do not distribute debug builds as production updates.
 
 ## Official updates
 
-The release job is manual-only, main-only and uses a signing key supplied by
-the maintainer. Create a long-lived signing key locally in Android Studio or
-with Java keytool. Store an encrypted offline backup. Set these environment
-secrets on GitHub under Settings → Environments → release:
+The release job is manual-only, main-only and uses a permanent signing key
+supplied by the maintainer. The first official release requires one-time setup
+on the repository owner's trusted Linux laptop (Debian/Ubuntu):
 
-- `WHITE_ROBE_KEYSTORE_B64` — base64 of the keystore file
-- `WHITE_ROBE_STORE_PASSWORD`
-- `WHITE_ROBE_KEY_ALIAS`
-- `WHITE_ROBE_KEY_PASSWORD`
+```bash
+sudo apt install gh default-jdk git
+gh auth login --hostname github.com --web
+git clone https://github.com/gauravguleria/osho-whiterobe-.git
+cd osho-whiterobe-
+bash scripts/setup-release-signing.sh
+```
 
-Restrict the release environment to main. Never commit the keystore or passwords.
+If already cloned, run `git pull --ff-only` in that repository instead.
+Review the script and current main before running it. It creates a PKCS12
+signing key outside the repository at
+`~/.local/share/white-robe-signing/white-robe.p12`, requests a private password,
+restricts the release environment to main, encrypts and uploads the four
+required secrets through GitHub CLI, and launches the signed release workflow.
+It refuses to create a new key when an official release or signing secrets
+already exist; if setup is interrupted, retain the key and ask for help rather
+than replacing the secrets. Store an encrypted offline backup of the key and
+save its password securely; never paste the password or key into chat or Git.
+
+Install the first official APK once from [Releases](https://github.com/gauravguleria/osho-whiterobe-/releases/latest).
+The previous debug installation remains separate and its settings do not
+migrate automatically. Subsequent signed updates retain official app data.
+
 Update both versionCode and versionName in app/build.gradle, ensure CI passes,
 then run Actions → Publish signed Android release from main. This builds,
 verifies and publishes the signed APK as an official release with its SHA-256.

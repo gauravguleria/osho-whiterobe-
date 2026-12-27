@@ -82,6 +82,16 @@ final class Store {
         if(row.optString("folder").isEmpty())throw new IllegalArgumentException("Choose a folder or audio file");
         return tracks(row.optString("folder"));
     }
+    // Best-effort duration of the selected local recording, without loading
+    // the audio stream into memory or fetching anything from the internet.
+    long durationMs(Track track){
+        android.media.MediaMetadataRetriever meta=null;
+        try{meta=new android.media.MediaMetadataRetriever();
+            meta.setDataSource(context,Uri.parse(track.uri));
+            String value=meta.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+            return value==null?0:Math.max(0,Long.parseLong(value));
+        }catch(Exception e){return 0;}finally{if(meta!=null)try{meta.release();}catch(Exception ignored){}}
+    }
     JSONObject cursor(String key){return obj(prefs.getString("cursor:"+key,"{}"));}
     void checkpoint(String key,String file,long offset){
         JSONObject p=new JSONObject();put(p,"file",file);put(p,"offset",Math.max(0,offset));

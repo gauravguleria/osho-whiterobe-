@@ -8,18 +8,18 @@ final class Plan {
         String stage,key;
         List<Store.Track> tracks;
         int index;
-        long position,budget;
+        long position,budget,selectedDuration;
         boolean resume,silence,manual;
         JSONObject json(){
             JSONObject o=new JSONObject();Store.put(o,"stage",stage);Store.put(o,"key",key);
             JSONArray a=new JSONArray();for(Store.Track t:tracks)a.put(t.json());Store.put(o,"tracks",a);
-            Store.put(o,"index",index);Store.put(o,"position",position);Store.put(o,"budget",budget);
+            Store.put(o,"index",index);Store.put(o,"position",position);Store.put(o,"budget",budget);Store.put(o,"selectedDuration",selectedDuration);
             Store.put(o,"resume",resume);Store.put(o,"silence",silence);Store.put(o,"manual",manual);return o;
         }
         static Entry from(JSONObject o){
             Entry e=new Entry();e.stage=o.optString("stage");e.key=o.optString("key");e.tracks=new ArrayList<>();
             JSONArray a=o.optJSONArray("tracks");for(int i=0;i<a.length();i++)e.tracks.add(Store.Track.from(a.optJSONObject(i)));
-            e.index=o.optInt("index");e.position=o.optLong("position");e.budget=o.optLong("budget");
+            e.index=o.optInt("index");e.position=o.optLong("position");e.budget=o.optLong("budget");e.selectedDuration=o.optLong("selectedDuration");
             e.resume=o.optBoolean("resume");e.silence=o.optBoolean("silence");e.manual=o.optBoolean("manual");return e;
         }
         String title(){return silence?"Silence":tracks.get(index).name;}
@@ -77,6 +77,7 @@ final class Plan {
             List<String> ids=new ArrayList<>();for(Store.Track t:e.tracks)ids.add(t.uri);
             e.index=Rotation.chooseForDay(ids,store.last(e.key),store.rotatedToday(e.key));
         }
+        e.selectedDuration=store.durationMs(e.tracks.get(e.index));
         return e;
     }
 }

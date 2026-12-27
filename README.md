@@ -113,3 +113,11 @@ before handing the APK to Android's installer. Installation requires user approv
 - Test Android 8, Android 13 and Android 15+ including notification permission.
 
 See [SECURITY.md](SECURITY.md) for repository configuration and safe release practice.
+
+### v1.3.0 – Stitch-inspired interface
+
+- The Today and Library views use the approved ivory/olive layout, with a separate focused session player. The play queue comes from the actual active plan and shows completed, skipped, interrupted, current and upcoming entries rather than scanning the library again.
+- First-run setup is chronological: language, gathering, celebration & silence (choose a folder of complete recordings), discourse, closing rotation. Existing data, audio permissions and daily rotation/checkpoints are retained.
+- Appearance offers Light, Dark and Follow system; the theme applies to every screen and changing it does not restart the foreground playback service. Existing credited portraits are reused offline (see `PHOTO_CREDITS.md`); a custom photo can still be selected.
+- English, Hindi and Russian are available; the More languages action explicitly identifies additional translations as planned, not currently supported.
+- The app remains a local-audio facilitator; the GitHub release workflow continues to verify the signing certificate against the previous official APK and publishes a checksum. Existing installs update in place with the same app ID and signing key.

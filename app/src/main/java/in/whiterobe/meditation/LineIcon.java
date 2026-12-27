@@ -13,6 +13,9 @@ final class LineIcon extends View {
         super.onDraw(c);float size=Math.min(getWidth(),getHeight());c.save();c.translate((getWidth()-size)/2,(getHeight()-size)/2);c.scale(size/24,size/24);
         Path path=new Path();
         switch(name){
+            case "circle":c.drawCircle(12,12,8,p);break;
+            case "sun":c.drawCircle(12,12,4,p);for(int i=0;i<8;i++){double a=i*Math.PI/4;float x=(float)Math.cos(a),y=(float)Math.sin(a);c.drawLine(12+x*7,12+y*7,12+x*10,12+y*10,p);}break;
+            case "moon":path.moveTo(16,3);path.cubicTo(6,4,3,14,10,19);path.cubicTo(15,22,21,17,21,11);path.cubicTo(15,15,9,8,16,3);break;
             case "home":path.moveTo(3,10.5f);path.lineTo(12,3);path.lineTo(21,10.5f);path.moveTo(5.5f,9);path.lineTo(5.5f,21);path.lineTo(18.5f,21);path.lineTo(18.5f,9);path.moveTo(10,21);path.lineTo(10,15);path.lineTo(14,15);path.lineTo(14,21);break;
             case "folder":path.moveTo(3,7);path.quadTo(3,5,5,5);path.lineTo(9,5);path.lineTo(11,7);path.lineTo(19,7);path.quadTo(21,7,21,9);path.lineTo(21,18);path.quadTo(21,20,19,20);path.lineTo(5,20);path.quadTo(3,20,3,18);path.close();break;
             case "history":c.drawCircle(12,12,8.5f,p);path.moveTo(12,7);path.lineTo(12,12);path.lineTo(16,14.5f);break;

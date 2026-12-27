@@ -3,7 +3,7 @@ public final class UiTextTest {
     public static void main(String[] args){
         if(UiText.LANGUAGE_CODES.length!=UiText.LANGUAGE_NAMES.length)throw new AssertionError("Language registry mismatch");
         if(UiText.languageIndex("ru")!=2||!UiText.supported("xx").equals("en"))throw new AssertionError("Language fallback");
-        String[] core={"Home","Library","History","Settings","Choose language","Start meditation","Audio position","Daily closing rotation","Edit rotation","Remove","Pause","Resume","Stop","Choose folder","Customize today","Download update"};
+        String[] core={"Home","Library","History","Settings","Choose language","Start meditation","Audio position","Daily closing rotation","Edit rotation","Remove","Pause","Resume","Stop","Choose folder","Customize today","Download update","Today","Appearance","Choose music folder","Today's session","Continue setup","Return to session","Skip current audio?","More languages"};
         int checks=3;
         for(String code:new String[]{"hi","ru"})for(String label:core){
             if(UiText.tr(code,label).equals(label)||UiText.tr(code,label).isEmpty())throw new AssertionError("Missing "+code+" "+label);checks++;

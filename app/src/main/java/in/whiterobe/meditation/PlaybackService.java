@@ -16,6 +16,14 @@ public final class PlaybackService extends Service {
     static volatile String title="",stage="",status="Ready";
     static volatile long elapsed=0,duration=0,trackPosition=0,trackDuration=0,trackToken=0;
     static volatile boolean seekable=false,timedStage=false;
+    // Read-only UI projection, updated on the service/UI main thread. It retains
+    // the exact planned entries rather than rescanning folders during playback.
+    static Plan visiblePlan;
+    static int visibleEntry=-1,visibleTrack=-1;
+    static long queueVersion;
+    private static String[] outcomes=new String[0];
+    static String queueOutcome(int index){return index>=0&&index<outcomes.length&&outcomes[index]!=null?outcomes[index]:"";}
+    private void markOutcome(String value){if(entryIndex>=0&&entryIndex<outcomes.length){outcomes[entryIndex]=value;queueVersion++;}}
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Store store;private Plan plan;private int entryIndex,trackIndex;
     private long startPosition,silenceElapsed,silenceStart;
@@ -49,12 +57,14 @@ public final class PlaybackService extends Service {
         String action=intent==null?STOP:intent.getAction();
         if(START.equals(action)){
             if(active)return START_NOT_STICKY;
+            visiblePlan=null;visibleEntry=-1;visibleTrack=-1;outcomes=new String[0];queueVersion++;
             stage="Preparing";title="Meditation";status="Preparing session";
             startForeground(42,notification());
             try{
                 plan=Plan.from(Store.obj(store.prefs.getString("pendingPlan","{}")));
                 store.prefs.edit().remove("pendingPlan").apply();
                 if(plan.entries.isEmpty())throw new IllegalArgumentException("Empty session");
+                visiblePlan=plan;outcomes=new String[plan.entries.size()];visibleEntry=0;visibleTrack=0;queueVersion++;
                 active=true;paused=false;finishing=false;closingDone=false;entryIndex=0;
                 store.log("INFO","Session started; entries="+plan.entries.size());
                 beginEntry();
@@ -80,6 +90,7 @@ public final class PlaybackService extends Service {
             stopSession("Session complete");return;
         }
         Plan.Entry e=current();timing.reset();trackIndex=e.index;startPosition=e.position;recorded=false;prepared=false;
+        visibleEntry=entryIndex;visibleTrack=trackIndex;queueVersion++;
         stage=e.stage;title=e.title();status="Preparing";elapsed=0;duration=e.budget;timedStage=e.budget>0;
         resetTrackState();
         store.log("INFO","Stage started: "+stage+"; entry "+(entryIndex+1)+"/"+plan.entries.size()+"; resume ms="+startPosition);
@@ -92,7 +103,7 @@ public final class PlaybackService extends Service {
     }
     private void playTrack(){
         Plan.Entry e=current();releasePlayer();recorded=false;prepared=false;
-        Store.Track t=e.tracks.get(trackIndex);title=t.name;status="Loading audio";resetTrackState();trackPosition=startPosition;timing.anchor(startPosition);elapsed=timing.elapsed(startPosition);
+        Store.Track t=e.tracks.get(trackIndex);visibleTrack=trackIndex;queueVersion++;title=t.name;status="Loading audio";resetTrackState();trackPosition=startPosition;timing.anchor(startPosition);elapsed=timing.elapsed(startPosition);
         store.log("INFO","Loading track "+(trackIndex+1)+"/"+e.tracks.size());
         try{
             final MediaPlayer mp=new MediaPlayer();player=mp;
@@ -162,20 +173,20 @@ public final class PlaybackService extends Service {
             trackIndex++;startPosition=0;finishing=false;playTrack();return;
         }
         if(e.stage.startsWith("Closing"))closingDone=true;
-        entryIndex++;finishing=false;beginEntry();
+        markOutcome("Completed");entryIndex++;finishing=false;beginEntry();
     }
     private void finishSilence(String result){
         if(!active||finishing)return;
         record(current(),result,Math.min(current().budget,silencePosition()));unlockSilence();
         if(current().stage.startsWith("Closing")&&"Completed".equals(result))closingDone=true;
-        entryIndex++;beginEntry();
+        markOutcome("Skipped".equals(result)?"Skipped":"Completed");entryIndex++;beginEntry();
     }
     private void skip(){
         if(!active||finishing)return;
         Plan.Entry e=current();
         if(e.silence){finishSilence("Skipped");return;}
         long pos=seeking?trackPosition:safePosition();record(e,"Skipped",pos);if(e.resume)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,pos);
-        releasePlayer();entryIndex++;beginEntry();
+        markOutcome("Skipped");releasePlayer();entryIndex++;beginEntry();
     }
     private void togglePause(){
         if(!active)return;
@@ -230,7 +241,7 @@ public final class PlaybackService extends Service {
     private void stopSession(String result){
         if(active&&plan!=null&&entryIndex<plan.entries.size()){
             Plan.Entry e=current();long pos=e.silence?Math.min(e.budget,silencePosition()):(seeking?trackPosition:safePosition());
-            record(e,"Interrupted",pos);if(e.resume&&!e.silence)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,pos);
+            markOutcome("Interrupted");record(e,"Interrupted",pos);if(e.resume&&!e.silence)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,pos);
         }
         active=false;paused=false;status=result;stage="";title="";elapsed=0;duration=0;timedStage=false;resetTrackState();
         if(store!=null)store.log("INFO",result);

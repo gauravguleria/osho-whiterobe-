@@ -1,0 +1,60 @@
+name: Publish signed Android release
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'gauravguleria/osho-whiterobe-'
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Configure Java and SDK
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Run checks
+        run: |
+          bash tests/run.sh
+          bash scripts/gradle-ci.sh :app:lintDebug
+      - name: Build signed release
+        env:
+          KEYSTORE_B64: ${{ secrets.WHITE_ROBE_KEYSTORE_B64 }}
+          WHITE_ROBE_STORE_PASSWORD: ${{ secrets.WHITE_ROBE_STORE_PASSWORD }}
+          WHITE_ROBE_KEY_ALIAS: ${{ secrets.WHITE_ROBE_KEY_ALIAS }}
+          WHITE_ROBE_KEY_PASSWORD: ${{ secrets.WHITE_ROBE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_B64:?Configure the release signing secrets first}"
+          : "${WHITE_ROBE_STORE_PASSWORD:?Missing store password}"
+          : "${WHITE_ROBE_KEY_ALIAS:?Missing key alias}"
+          : "${WHITE_ROBE_KEY_PASSWORD:?Missing key password}"
+          umask 077
+          export WHITE_ROBE_KEYSTORE="$RUNNER_TEMP/white-robe.jks"
+          trap 'rm -f "$WHITE_ROBE_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$WHITE_ROBE_KEYSTORE"
+          unset KEYSTORE_B64
+          bash scripts/gradle-ci.sh :app:assembleRelease
+      - name: Verify APK and prepare release
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/release/app-release.apk white-robe-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs white-robe-release.apk
+          sha256sum white-robe-release.apk > white-robe-release.apk.sha256
+      - name: Publish official release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n "s/^[[:space:]]*versionName '\([0-9][0-9.]*\)'$/\1/p" app/build.gradle)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release create "v$version" white-robe-release.apk white-robe-release.apk.sha256 --target "$GITHUB_SHA" --title "White Robe v$version" --generate-notes --latest

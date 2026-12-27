@@ -1,0 +1,46 @@
+# Security
+
+If you discover a vulnerability, please report it privately using GitHub's
+private vulnerability reporting (when enabled). Do not post signing keys,
+credentials, audio files, personal information or full private file paths.
+
+## Maintainer checklist
+
+* Enable two-factor authentication (prefer a passkey/security key) and save
+  account recovery codes offline.
+* Use repository Settings → Rules → Rulesets to protect `main`:
+  require pull requests and the **Android build and checks** status,
+  block force pushes and deletions, and restrict bypasses. With one maintainer,
+  use zero required approvals until a second trusted reviewer is available;
+  review every contribution yourself. Protect release tags where practical.
+* Keep GitHub Actions default token permissions read-only; disable Actions'
+  ability to create/approve pull requests. Never run privileged
+  `pull_request_target` builds of untrusted code. CI uses read-only permissions.
+* Configure Environment **release** with deployment branches restricted to
+  main. Put signing secrets in that environment (not repository files).
+  Only run Publish signed Android release after inspecting and testing the code.
+  If another trusted maintainer is available, require approval for deployments.
+* Enable Dependabot/security alerts and secret scanning/push protection where
+  available. Enable private vulnerability reporting.
+* Review releases and collaborators; public users can fork and submit issues
+  or PRs but should not have write access. Limit any installed GitHub app's
+  permissions to the repository. Do not accept unreviewed changes.
+* Maintain an encrypted offline backup of the release keystore. The same key
+  must sign updates. Never distribute the private key or paste it in chat.
+* Do not upload Osho music, discourse, or photos to this public repository
+  without permission. Use device-local authorized media.
+
+## App protections
+
+Storage Access Framework grants read access only to chosen documents.
+No broad storage permission, analytics, server account or audio upload.
+Local history is separate from bounded, redacted diagnostics; export is voluntary.
+Cleartext network is disabled; the only in-app network operations are
+release checks/downloads. Updates use an exact official repository and asset
+name, HTTPS with a bounded redirect allowlist, the GitHub asset SHA-256 digest,
+package/version checks, matching Android signing certificates, and the Android
+package installer. Debug builds have a separate application ID and do not
+self-update. Users must approve Android installations. No arbitrary remote code
+is executed. No updater is guaranteed secure against a compromised signing key.
+
+This is an initial implementation, not an independent security audit.

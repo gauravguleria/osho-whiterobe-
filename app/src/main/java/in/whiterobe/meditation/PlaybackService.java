@@ -1,0 +1,229 @@
+package in.whiterobe.meditation;
+
+import android.app.*;
+import android.content.*;
+import android.media.*;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.*;
+import android.net.Uri;
+import java.util.*;
+
+public final class PlaybackService extends Service {
+    static final String START="start", PAUSE="pause", NEXT="next", STOP="stop";
+    static volatile boolean active=false,paused=false;
+    static volatile String title="",stage="",status="Ready";
+    static volatile long elapsed=0,duration=0;
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private Store store;private Plan plan;private int entryIndex,trackIndex;
+    private long spent,startPosition,silenceElapsed,silenceStart;
+    private MediaPlayer player;private MediaSession session;
+    private AudioManager audioManager;private AudioFocusRequest focus;
+    private boolean focused,prepared,finishing,recorded,closingDone,receiverRegistered;
+    private PowerManager.WakeLock silenceLock;
+    private final Runnable ticker=new Runnable(){@Override public void run(){tick();if(active)handler.postDelayed(this,250);}};
+    private final BroadcastReceiver noisy=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(active&&!paused){store.log("INFO","Audio route disconnected; paused");togglePause();}}};
+    @Override public void onCreate(){
+        super.onCreate();store=new Store(this);audioManager=(AudioManager)getSystemService(AUDIO_SERVICE);
+        NotificationManager nm=getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("playback","Meditation playback",NotificationManager.IMPORTANCE_LOW));
+        session=new MediaSession(this,"WhiteRobe");session.setCallback(new MediaSession.Callback(){
+            @Override public void onPlay(){if(active&&paused)togglePause();}
+            @Override public void onPause(){if(active&&!paused)togglePause();}
+            @Override public void onSkipToNext(){skip();}
+            @Override public void onStop(){stopSession("Stopped by user");}
+        });session.setActive(true);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(noisy,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(noisy,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        receiverRegistered=true;
+        focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setOnAudioFocusChangeListener(change->{if(change<0&&active&&!paused){store.log("INFO","Audio focus lost; paused");togglePause();}}).build();
+        silenceLock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"WhiteRobe:silence");
+    }
+    @Override public int onStartCommand(Intent intent,int flags,int id){
+        String action=intent==null?STOP:intent.getAction();
+        if(START.equals(action)){
+            if(active)return START_NOT_STICKY;
+            stage="Preparing";title="Meditation";status="Preparing session";
+            startForeground(42,notification());
+            try{
+                plan=Plan.from(Store.obj(store.prefs.getString("pendingPlan","{}")));
+                store.prefs.edit().remove("pendingPlan").apply();
+                if(plan.entries.isEmpty())throw new IllegalArgumentException("Empty session");
+                active=true;paused=false;finishing=false;closingDone=false;entryIndex=0;
+                store.log("INFO","Session started; entries="+plan.entries.size());
+                beginEntry();
+                handler.removeCallbacks(ticker);handler.post(ticker);
+            }catch(Exception e){fail("Could not start session",e);}
+        }else if(active){
+            if(PAUSE.equals(action))togglePause();else if(NEXT.equals(action))skip();else if(STOP.equals(action))stopSession("Stopped by user");
+        }else{stopSelf();}
+        return START_NOT_STICKY;
+    }
+    private Plan.Entry current(){return plan.entries.get(entryIndex);}
+    private boolean focus(){
+        if(focused)return true;
+        focused=audioManager.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        return focused;
+    }
+    private void abandon(){if(focused){audioManager.abandonAudioFocusRequest(focus);focused=false;}}
+    private void beginEntry(){
+        if(!active)return;
+        if(entryIndex>=plan.entries.size()){
+            if(plan.rotateClosing&&closingDone)store.advanceClosing();
+            stopSession("Session complete");return;
+        }
+        Plan.Entry e=current();spent=0;trackIndex=e.index;startPosition=e.position;recorded=false;prepared=false;
+        stage=e.stage;title=e.title();status="Preparing";elapsed=0;duration=e.budget;
+        store.log("INFO","Stage started: "+stage+"; entry "+(entryIndex+1)+"/"+plan.entries.size()+"; resume ms="+startPosition);
+        if(e.silence){
+            releasePlayer();abandon();silenceElapsed=0;silenceStart=SystemClock.elapsedRealtime();
+            if(!paused&&!silenceLock.isHeld())silenceLock.acquire(e.budget+60000);
+            status=paused?"Paused":"Silence";publish();return;
+        }
+        playTrack();
+    }
+    private void playTrack(){
+        Plan.Entry e=current();releasePlayer();recorded=false;prepared=false;
+        Store.Track t=e.tracks.get(trackIndex);title=t.name;status="Loading audio";elapsed=spent;
+        store.log("INFO","Loading track "+(trackIndex+1)+"/"+e.tracks.size());
+        try{
+            final MediaPlayer mp=new MediaPlayer();player=mp;
+            mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+            mp.setWakeMode(this,PowerManager.PARTIAL_WAKE_LOCK);
+            mp.setDataSource(this,Uri.parse(t.uri));
+            mp.setOnPreparedListener(p->{
+                if(player!=p||!active)return;
+                try{
+                    prepared=true;long length=p.getDuration();
+                    if(startPosition>=length&&length>0){finishTrack(true,"Completed",length);return;}
+                    duration=e.budget>0?e.budget:Math.max(0,length-startPosition);
+                    if(startPosition>0){
+                        p.setOnSeekCompleteListener(seeked->{if(player==seeked&&active){seeked.setOnSeekCompleteListener(null);startPrepared();}});
+                        p.seekTo(startPosition,MediaPlayer.SEEK_CLOSEST);
+                    }else startPrepared();
+                }catch(Exception ex){fail("Audio preparation failed",ex);}
+            });
+            mp.setOnCompletionListener(p->{if(player==p&&active)finishTrack(true,"Completed",safePosition());});
+            mp.setOnErrorListener((p,what,extra)->{if(player==p&&active){store.log("ERROR","MediaPlayer error "+what+"/"+extra);stopSession("Playback error. See diagnostics.");}return true;});
+            mp.prepareAsync();publish();
+        }catch(Exception ex){fail("Could not open audio",ex);}
+    }
+    private void startPrepared(){
+        if(paused){status="Paused";publish();return;}
+        try{
+            if(!focus()){paused=true;status="Audio focus unavailable · tap Resume";publish();return;}
+            player.start();status="Playing";publish();
+        }catch(Exception ex){fail("Could not play audio",ex);}
+    }
+    private long safePosition(){try{return player!=null&&prepared?player.getCurrentPosition():startPosition;}catch(Exception e){return startPosition;}}
+    private long silencePosition(){return silenceElapsed+(paused?0:Math.max(0,SystemClock.elapsedRealtime()-silenceStart));}
+    private long lastCheckpoint=0;
+    private void tick(){
+        if(!active||finishing||paused)return;
+        Plan.Entry e=current();
+        if(e.silence){
+            elapsed=Math.min(e.budget,silencePosition());duration=e.budget;
+            if(elapsed>=e.budget)finishSilence("Completed");
+            return;
+        }
+        if(player==null||!prepared||!player.isPlaying())return;
+        long pos=safePosition();elapsed=spent+Math.max(0,pos-startPosition);
+        if(e.resume&&SystemClock.elapsedRealtime()-lastCheckpoint>=2000){
+            store.checkpoint(e.key,e.tracks.get(trackIndex).uri,pos);lastCheckpoint=SystemClock.elapsedRealtime();
+        }
+        if(e.budget>0&&elapsed>=e.budget)finishTrack(false,"Duration reached",pos);
+    }
+    private void record(Plan.Entry e,String result,long pos){
+        if(recorded)return;recorded=true;
+        if(e.silence)store.history(e.stage,"Silence",0,pos,result);
+        else store.history(e.stage,e.tracks.get(trackIndex).name,startPosition,Math.max(startPosition,pos),result);
+        store.log("INFO","Entry result: "+result);
+    }
+    private void finishTrack(boolean eof,String result,long pos){
+        if(!active||finishing)return;finishing=true;
+        Plan.Entry e=current();Store.Track t=e.tracks.get(trackIndex);
+        spent+=Math.max(0,pos-startPosition);record(e,result,pos);
+        if(e.resume){
+            if(eof){int next=(trackIndex+1)%e.tracks.size();store.checkpoint(e.key,e.tracks.get(next).uri,0);}
+            else store.checkpoint(e.key,t.uri,pos);
+        }else if(!e.manual)store.rotated(e.key,t.uri);
+        releasePlayer();
+        // Continue into the next discourse when the configured daily budget remains.
+        if(e.resume&&eof&&e.budget>0&&spent<e.budget&&trackIndex+1<e.tracks.size()){
+            trackIndex++;startPosition=0;finishing=false;playTrack();return;
+        }
+        if(e.stage.startsWith("Closing"))closingDone=true;
+        entryIndex++;finishing=false;beginEntry();
+    }
+    private void finishSilence(String result){
+        if(!active||finishing)return;
+        record(current(),result,Math.min(current().budget,silencePosition()));unlockSilence();
+        if(current().stage.startsWith("Closing")&&"Completed".equals(result))closingDone=true;
+        entryIndex++;beginEntry();
+    }
+    private void skip(){
+        if(!active||finishing)return;
+        Plan.Entry e=current();
+        if(e.silence){finishSilence("Skipped");return;}
+        long pos=safePosition();record(e,"Skipped",pos);if(e.resume)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,pos);
+        releasePlayer();entryIndex++;beginEntry();
+    }
+    private void togglePause(){
+        if(!active)return;
+        Plan.Entry e=current();
+        if(!paused){
+            if(e.silence){silenceElapsed=silencePosition();unlockSilence();}
+            else if(player!=null&&prepared){
+                try{if(player.isPlaying())player.pause();}catch(Exception ignored){}
+                if(e.resume)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,safePosition());
+            }
+            paused=true;abandon();status="Paused";store.log("INFO","Session paused");
+        }else{
+            paused=false;
+            if(e.silence){silenceStart=SystemClock.elapsedRealtime();silenceLock.acquire(Math.max(1000,e.budget-silenceElapsed+60000));status="Silence";}
+            else if(prepared)startPrepared();else status="Loading audio";
+            store.log("INFO","Resume requested");
+        }
+        publish();
+    }
+    private void unlockSilence(){if(silenceLock!=null&&silenceLock.isHeld())silenceLock.release();}
+    private void releasePlayer(){if(player!=null){MediaPlayer old=player;player=null;try{old.reset();old.release();}catch(Exception ignored){}}prepared=false;}
+    private void fail(String message,Exception e){store.log("ERROR",message+": "+e.getClass().getSimpleName());stopSession(message+". See diagnostics.");}
+    private void stopSession(String result){
+        if(active&&plan!=null&&entryIndex<plan.entries.size()){
+            Plan.Entry e=current();long pos=e.silence?Math.min(e.budget,silencePosition()):safePosition();
+            record(e,"Interrupted",pos);if(e.resume&&!e.silence)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,pos);
+        }
+        active=false;paused=false;status=result;stage="";title="";elapsed=0;duration=0;
+        if(store!=null)store.log("INFO",result);
+        handler.removeCallbacks(ticker);releasePlayer();unlockSilence();abandon();
+        stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
+    }
+    private PendingIntent control(String action,int code){
+        return PendingIntent.getService(this,code,new Intent(this,PlaybackService.class).setAction(action),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    private Notification notification(){
+        PendingIntent open=PendingIntent.getActivity(this,1,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Builder(this,"playback").setSmallIcon(in.whiterobe.meditation.R.drawable.ic_logo)
+            .setContentTitle(stage).setContentText(title+" · "+status).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(new Notification.Action.Builder(null,paused?"Resume":"Pause",control(PAUSE,2)).build())
+            .addAction(new Notification.Action.Builder(null,"Next",control(NEXT,3)).build())
+            .addAction(new Notification.Action.Builder(null,"Stop",control(STOP,4)).build())
+            .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1,2)).build();
+    }
+    private void publish(){
+        if(!active)return;
+        session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP)
+            .setState(paused?PlaybackState.STATE_PAUSED:PlaybackState.STATE_PLAYING,elapsed,paused?0:1).build());
+        getSystemService(NotificationManager.class).notify(42,notification());
+    }
+    @Override public void onDestroy(){
+        if(active){stopSession("Playback service interrupted");}
+        handler.removeCallbacksAndMessages(null);releasePlayer();unlockSilence();abandon();
+        if(receiverRegistered)unregisterReceiver(noisy);if(session!=null){session.setActive(false);session.release();}
+        super.onDestroy();
+    }
+    @Override public IBinder onBind(Intent i){return null;}
+}

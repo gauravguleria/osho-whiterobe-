@@ -22,6 +22,11 @@ jobs:
         run: bash tests/run.sh
       - name: Build and Android lint
         run: bash scripts/gradle-ci.sh :app:assembleDebug :app:lintDebug
+      - name: Print full lint diagnostics on failure
+        if: failure()
+        run: |
+          report=app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if [[ -f "$report" ]]; then cat "$report"; fi
       - name: Upload test APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

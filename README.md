@@ -1,10 +1,12 @@
 # Osho White Robe — Evening Meditation
 
 An independent, offline-first Android facilitator/player for local audio.
-This project is not affiliated with Osho organizations. Audio and photographs
-are not bundled; use material you have permission to play.
+This project is not affiliated with Osho organizations. Audio is not bundled; use material you have permission to play. The default historic portrait is licensed; see [PHOTO_CREDITS.md](PHOTO_CREDITS.md).
 
-## Features (initial version)
+## Features
+
+- Guided first-run setup: choose English or Hindi, celebration, discourse, closing categories and optional gathering music. Each step can be skipped.
+- Simplified Library with separate stage editors, a compact Home playlist, icon navigation and advanced options on demand.
 
 - One Play button for a configurable gathering, celebration and silence,
   discourse/jokes, and closing session.
@@ -21,7 +23,7 @@ are not bundled; use material you have permission to play.
   export of redacted troubleshooting logs, reusable configuration profiles.
 - Foreground Android playback service, lock-screen notification controls,
   pause/resume/skip/stop. Audio focus loss or headphone connection loss pauses.
-- Dark gold interface with a user-selected portrait; default original lotus artwork.
+- Dark gold interface with an included, credited Osho portrait and a user-selected portrait option.
 - Check for updates, optional automatic daily check on app launch, verified
   signed release download/install with Android user confirmation.
 
@@ -29,7 +31,7 @@ are not bundled; use material you have permission to play.
 
 1. Install a test APK from the **Android CI** workflow artifact after a successful
    build, or an official signed release from Releases when available.
-2. Open Library. Enable the gathering stage if desired, configure celebration
+2. Follow the guided setup (skip any step and complete it later in Library). Enable gathering if desired, configure celebration
    and discourse folders, and select closing folders or disable closing.
 3. Configure additional audio or silence, durations and rotation. Play one session
    from Home. Customize today to select different files without changing defaults.

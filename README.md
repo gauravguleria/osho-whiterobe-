@@ -1,0 +1,96 @@
+# Osho White Robe — Evening Meditation
+
+An independent, offline-first Android facilitator/player for local audio.
+This project is not affiliated with Osho organizations. Audio and photographs
+are not bundled; use material you have permission to play.
+
+## Features (initial version)
+
+- One Play button for a configurable gathering, celebration and silence,
+  discourse/jokes, and closing session.
+- Select folders or individual audio files through Android's document picker.
+  Natural filename order, recursive folder scanning, calendar-day cycling (replays on the same day keep the same rotation selection), manual
+  overrides and multiple reorderable entries per stage.
+- Optional timed silence and custom track durations; resume an ongoing
+  discourse from the saved position and continue through subsequent files
+  until the budget is used or the series ends. Completed series cycle to the
+  beginning on the next session. Each configured source has independent progress.
+- Closing category rotation (Music, Kirtan, Gibberish), adjustable frequency
+  or an arbitrary closing playlist.
+- Local meditation history (1,000 track events), local diagnostics (500 events),
+  export of redacted troubleshooting logs, reusable configuration profiles.
+- Foreground Android playback service, lock-screen notification controls,
+  pause/resume/skip/stop. Audio focus loss or headphone connection loss pauses.
+- Dark gold interface with a user-selected portrait; default original lotus artwork.
+- Check for updates, optional automatic daily check on app launch, verified
+  signed release download/install with Android user confirmation.
+
+## Getting started
+
+1. Install a test APK from the **Android CI** workflow artifact after a successful
+   build, or an official signed release from Releases when available.
+2. Open Library. Enable the gathering stage if desired, configure celebration
+   and discourse folders, and select closing folders or disable closing.
+3. Configure additional audio or silence, durations and rotation. Play one session
+   from Home. Customize today to select different files without changing defaults.
+4. Open History for track/discourse records; Settings → View / export logs for
+   troubleshooting. Settings → Choose Osho portrait accepts a permitted local photo.
+5. For discourses, Library links to the OshoWorld website. Download authorized
+   audio using the site's own tools, then select the local series folder.
+
+Android 8.0+ (API 26), target API 35. Playback codec support depends on the phone.
+The app displays the configured celebration time; it does not auto-start or
+schedule an alarm. No web scraping or bulk copyrighted download is included.
+No audio is sent to a server. This first version needs real-device playback,
+interruption, and update-install testing before production distribution.
+
+## Build
+
+Open the repository in Android Studio with JDK 17, SDK API 35 and Gradle 8.11.1,
+or run `gradle :app:assembleDebug` using those tools. For Linux CI,
+`bash scripts/gradle-ci.sh :app:assembleDebug :app:lintDebug` downloads the
+pinned Gradle distribution and verifies its published checksum. Run the
+standalone deterministic logic tests with `bash tests/run.sh`.
+
+Debug builds use a separate package ID (`in.whiterobe.meditation.debug`),
+so installing the official release is a separate app with separate settings.
+Do not distribute debug builds as production updates.
+
+## Official updates
+
+The release job is manual-only, main-only and uses a signing key supplied by
+the maintainer. Create a long-lived signing key locally in Android Studio or
+with Java keytool. Store an encrypted offline backup. Set these environment
+secrets on GitHub under Settings → Environments → release:
+
+- `WHITE_ROBE_KEYSTORE_B64` — base64 of the keystore file
+- `WHITE_ROBE_STORE_PASSWORD`
+- `WHITE_ROBE_KEY_ALIAS`
+- `WHITE_ROBE_KEY_PASSWORD`
+
+Restrict the release environment to main. Never commit the keystore or passwords.
+Update both versionCode and versionName in app/build.gradle, ensure CI passes,
+then run Actions → Publish signed Android release from main. This builds,
+verifies and publishes the signed APK as an official release with its SHA-256.
+The app checks the official GitHub release asset digest and signing certificate
+before handing the APK to Android's installer. Installation requires user approval.
+
+## QA checklist (physical phone)
+
+- Folder permissions survive reboot; revoked or missing files produce a useful error.
+- Music 01 → 02 → 03 → 01 on consecutive calendar days with completed sessions; replay the same day without advancing the rotation.
+- Discourse 50 min today starts at 50:00 next day; stops, skips and audio focus
+  interruptions retain the actual position. Multiple separate sources keep
+  independent cursors. Check end-of-file and end-of-series boundaries.
+- Optional gathering, multiple rows, custom closing rotation and silence
+  (including pause/resume and screen off).
+- New session auto-starts its next stage without user interaction.
+- Manual selections do not modify default source settings; profiles restore.
+- Notification controls, Bluetooth/headphone disconnect, screen lock,
+  incoming calls, app relaunch, missing permissions.
+- Diagnostics remain bounded, omit file names and paths, and export successfully.
+- Signed upgrade preserves progress; tampered assets, wrong signer,
+  wrong package and downgrade are rejected.
+- Test Android 8, Android 13 and Android 15+ including notification permission.
+
+See [SECURITY.md](SECURITY.md) for repository configuration and safe release practice.

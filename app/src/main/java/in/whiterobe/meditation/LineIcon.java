@@ -6,11 +6,39 @@ import android.view.View;
 
 /** Small consistent stroke icons for navigation and stage cards. */
 final class LineIcon extends View {
-    private String name;private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-    LineIcon(Context c,String name,int color){super(c);this.name=name;p.setColor(color);p.setStrokeWidth(1.7f);p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
+    private String name;private final int color;private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+    LineIcon(Context c,String name,int color){super(c);this.name=name;this.color=color;p.setColor(color);p.setStrokeWidth(1.7f);p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
     void setName(String value){if(!name.equals(value)){name=value;invalidate();}}
+    // Material Symbols from the approved Stitch interface, with native vector rendering.
+    private int symbol(){
+        switch(name){
+            case "settings":return R.drawable.symbol_tune;
+            case "meditation":return R.drawable.symbol_self_improvement;
+            case "moon":return R.drawable.symbol_dark_mode;
+            case "sun":return R.drawable.symbol_light_mode;
+            case "play":return R.drawable.symbol_play_arrow;
+            case "pause":return R.drawable.symbol_pause;
+            case "next":return R.drawable.symbol_skip_next;
+            case "stop":return R.drawable.symbol_stop;
+            case "rewind":return R.drawable.symbol_replay_10;
+            case "playing":return R.drawable.symbol_graphic_eq;
+            case "circle":return R.drawable.symbol_radio_button_unchecked;
+            case "completed":return R.drawable.symbol_check_circle;
+            case "back":return R.drawable.symbol_arrow_back;
+            case "warning":return R.drawable.symbol_warning;
+            case "folder":return R.drawable.symbol_folder_open;
+            case "forward":return R.drawable.symbol_arrow_forward;
+            case "trash":return R.drawable.symbol_close;
+            case "up":return R.drawable.symbol_arrow_upward;
+            case "down":return R.drawable.symbol_arrow_downward;
+            default:return 0;
+        }
+    }
     @Override protected void onDraw(Canvas c){
-        super.onDraw(c);float size=Math.min(getWidth(),getHeight());c.save();c.translate((getWidth()-size)/2,(getHeight()-size)/2);c.scale(size/24,size/24);
+        super.onDraw(c);
+        int res=symbol();
+        if(res!=0){android.graphics.drawable.Drawable d=getContext().getDrawable(res).mutate();d.setTint(color);int size=Math.min(getWidth(),getHeight());int x=(getWidth()-size)/2,y=(getHeight()-size)/2;d.setBounds(x,y,x+size,y+size);d.draw(c);return;}
+        float size=Math.min(getWidth(),getHeight());c.save();c.translate((getWidth()-size)/2,(getHeight()-size)/2);c.scale(size/24,size/24);
         Path path=new Path();
         switch(name){
             case "circle":c.drawCircle(12,12,8,p);break;

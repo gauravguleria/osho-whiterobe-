@@ -121,3 +121,7 @@ See [SECURITY.md](SECURITY.md) for repository configuration and safe release pra
 - Appearance offers Light, Dark and Follow system; the theme applies to every screen and changing it does not restart the foreground playback service. Existing credited portraits are reused offline (see `PHOTO_CREDITS.md`); a custom photo can still be selected.
 - English, Hindi and Russian are available; the More languages action explicitly identifies additional translations as planned, not currently supported.
 - The app remains a local-audio facilitator; the GitHub release workflow continues to verify the signing certificate against the previous official APK and publishes a checksum. Existing installs update in place with the same app ID and signing key.
+
+### v1.3.1 – Stitch visual fidelity
+
+The Android interface uses the approved prototype's actual PT Sans, Noto Serif and Source Code Pro typefaces, Material Symbols header/playback icons, ivory/olive surface tiers, 12dp cards, compact grouped Library and Settings rows, readiness badges, and circular playback controls. The approved Stitch project was not modified. The rewind control uses 10 seconds to match the prototype. Fonts and icon license information is in [FONT_CREDITS.md](FONT_CREDITS.md). Existing audio, progress, language, appearance settings and signing remain compatible.

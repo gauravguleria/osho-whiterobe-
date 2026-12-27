@@ -413,6 +413,17 @@ final class UiText {
         RUSSIAN.put("Setup needed","Нужна настройка");
         HINDI.put("Continue setup","सेटअप जारी रखें");
         RUSSIAN.put("Continue setup","Продолжить настройку");
+        HINDI.put("History & Settings","इतिहास और सेटिंग्स");RUSSIAN.put("History & Settings","История и настройки");
+        HINDI.put("Recent sessions","पिछले ध्यान");RUSSIAN.put("Recent sessions","Недавние сеансы");
+        HINDI.put("Add folder","फ़ोल्डर जोड़ें");RUSSIAN.put("Add folder","Добавить папку");
+        HINDI.put("Add file","फ़ाइल जोड़ें");RUSSIAN.put("Add file","Добавить файл");
+        HINDI.put("Audio sources","ऑडियो स्रोत");RUSSIAN.put("Audio sources","Источники аудио");
+        HINDI.put("Back 10 seconds","10 सेकंड पीछे");RUSSIAN.put("Back 10 seconds","Назад на 10 секунд");
+        HINDI.put("Auto transitions","स्वचालित बदलाव");RUSSIAN.put("Auto transitions","Автопереходы");
+        HINDI.put("Auto mode · Cycles closing by day & continues discourse","स्वचालित मोड · रोज़ समापन बदलता है और प्रवचन जारी रहता है");RUSSIAN.put("Auto mode · Cycles closing by day & continues discourse","Автоматически · смена завершения по дням и продолжение беседы");
+        HINDI.put("Celebration","उत्सव");RUSSIAN.put("Celebration","Празднование");
+        HINDI.put("Stage checklist","चरणों की सूची");RUSSIAN.put("Stage checklist","Список этапов");
+        HINDI.put("Track","ट्रैक");RUSSIAN.put("Track","Трек");
         HINDI.put("Auto mode","स्वचालित मोड");
         RUSSIAN.put("Auto mode","Автоматический режим");
         HINDI.put("Choose music folder","संगीत का फ़ोल्डर चुनें");

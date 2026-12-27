@@ -6,7 +6,6 @@
         <item name="android:statusBarColor">#FAF9F5</item>
         <item name="android:navigationBarColor">#FAF9F5</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="DarkAppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
@@ -15,6 +14,5 @@
         <item name="android:statusBarColor">#121411</item>
         <item name="android:navigationBarColor">#121411</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

@@ -131,7 +131,7 @@ public final class MainActivity extends Activity {
                 else if(planReady)startMeditation();else continueSetup();
             });
             startButton.setTextSize(15);add(startDock,startButton,0);
-            if(!PlaybackService.active){modeActions=horizontal();weight(modeActions,button("Customize today",false,this::customizeToday),0);
+            if(!PlaybackService.active){modeActions=horizontal();modeActions.setVisibility(View.GONE);weight(modeActions,button("Customize today",false,this::customizeToday),0);
                 if(manual)weight(modeActions,button("Use Auto",false,()->{manual=false;saveManual();render();}),8);add(startDock,modeActions,8);}
             root.addView(startDock);
         }
@@ -272,6 +272,7 @@ public final class MainActivity extends Activity {
                 previewBox.removeAllViews();planReady=result!=null;
                 if(startButton!=null){startButton.setText(tr(planReady?"Start meditation":"Continue setup"));startButton.setEnabled(true);}
                 readiness.setText(tr(planReady?"Ready":"Setup needed"));readiness.setTextColor(planReady?GREEN:AMBER);
+                if(modeActions!=null)modeActions.setVisibility(planReady||manual?View.VISIBLE:View.GONE);
                 if(result==null){LinearLayout warning=card(previewBox);add(warning,heading("Required audio missing",18),0);add(warning,text("Choose audio before starting.",13,MUTED),6);}
                 LinearLayout list=card(previewBox);list.setPadding(0,0,0,0);
                 for(int j=0;j<4;j++){

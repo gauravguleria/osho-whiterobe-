@@ -57,6 +57,7 @@ public final class PlaybackService extends Service {
         String action=intent==null?STOP:intent.getAction();
         if(START.equals(action)){
             if(active)return START_NOT_STICKY;
+            visiblePlan=null;visibleEntry=-1;visibleTrack=-1;outcomes=new String[0];queueVersion++;
             stage="Preparing";title="Meditation";status="Preparing session";
             startForeground(42,notification());
             try{

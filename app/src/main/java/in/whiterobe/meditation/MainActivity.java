@@ -252,7 +252,8 @@ public final class MainActivity extends Activity {
         try{
             if(request==EXPORT){writeLog(uri);return;}
             if(!"content".equals(uri.getScheme()))throw new SecurityException("Invalid document URI");
-            getContentResolver().takePersistableUriPermission(uri,data.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)==0)throw new SecurityException("Read access not granted");
+            getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
             if(request==PORTRAIT){store.prefs.edit().putString("portrait",uri.toString()).apply();render();return;}
             if(request!=FILE&&request!=FOLDER)return;
             JSONObject cfg=editConfig();JSONObject r=pickClosing?cfg.optJSONArray("closing").optJSONObject(pickIndex):store.rows(cfg,pickStage).optJSONObject(pickIndex);

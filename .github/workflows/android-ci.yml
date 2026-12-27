@@ -1,5 +1,6 @@
 name: Android CI
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -16,10 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Configure Java 17 and Android SDK
-        run: |
-          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: bash scripts/setup-android-ci.sh
       - name: Test rotation and version logic
         run: bash tests/run.sh
       - name: Build and Android lint

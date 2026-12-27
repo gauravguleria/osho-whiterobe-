@@ -17,10 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Configure Java and SDK
-        run: |
-          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: bash scripts/setup-android-ci.sh
       - name: Run checks
         run: |
           bash tests/run.sh

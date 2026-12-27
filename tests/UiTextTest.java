@@ -1,0 +1,15 @@
+package in.whiterobe.meditation;
+public final class UiTextTest {
+    public static void main(String[] args){
+        if(UiText.LANGUAGE_CODES.length!=UiText.LANGUAGE_NAMES.length)throw new AssertionError("Language registry mismatch");
+        if(UiText.languageIndex("ru")!=2||!UiText.supported("xx").equals("en"))throw new AssertionError("Language fallback");
+        String[] core={"Home","Library","History","Settings","Choose language","Start meditation","Audio position","Daily closing rotation","Edit rotation","Remove","Pause","Resume","Stop","Choose folder","Customize today","Download update"};
+        int checks=3;
+        for(String code:new String[]{"hi","ru"})for(String label:core){
+            if(UiText.tr(code,label).equals(label)||UiText.tr(code,label).isEmpty())throw new AssertionError("Missing "+code+" "+label);checks++;
+        }
+        if(!UiText.tr("ru","audio-1.mp3").equals("audio-1.mp3"))throw new AssertionError("File name changed");
+        checks++;
+        System.out.println(checks+" language coverage/fallback checks passed.");
+    }
+}

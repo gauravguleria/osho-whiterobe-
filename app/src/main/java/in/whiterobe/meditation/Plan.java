@@ -32,9 +32,8 @@ final class Plan {
         for(int i=0;i<4;i++){
             JSONObject stage=store.stage(config,i);if(!stage.optBoolean("enabled"))continue;
             if(i==3&&"Rotate".equals(config.optString("closingMode"))){
-                List<Integer> sequence=closingSequence(config.optString("rotation"));
-                if(sequence.isEmpty())throw new IllegalArgumentException("Set a valid closing rotation.");
-                int category=sequence.get(Math.floorMod(store.closingIndex(),sequence.size()));
+                List<Integer> sequence=configuredClosingSequence(config);
+                int category=Rotation.closingCategory(sequence,store.closingIndex(),config.optInt("closingOverride",-1),manual,closingAvailable(config));
                 JSONObject row=config.optJSONArray("closing").optJSONObject(category);
                 p.entries.add(entry(store,row,"Closing · "+Store.CLOSE[category],manual));
                 p.rotateClosing=!manual;
@@ -46,6 +45,14 @@ final class Plan {
         }
         if(p.entries.isEmpty())throw new IllegalArgumentException("Enable at least one stage.");
         return p;
+    }
+    static boolean[] closingAvailable(JSONObject config){
+        JSONArray rows=config.optJSONArray("closing");boolean[] available=new boolean[Store.CLOSE.length];
+        if(rows!=null)for(int i=0;i<available.length;i++){JSONObject r=rows.optJSONObject(i);available[i]=r!=null&&(r.optBoolean("silence")||!r.optString("folder").isEmpty()||!r.optString("file").isEmpty());}
+        return available;
+    }
+    static List<Integer> configuredClosingSequence(JSONObject config){
+        return Rotation.configuredCategories(closingSequence(config.optString("rotation")),closingAvailable(config));
     }
     static List<Integer> closingSequence(String value){
         List<Integer> sequence=new ArrayList<>();

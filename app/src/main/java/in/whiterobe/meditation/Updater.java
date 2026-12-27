@@ -20,13 +20,14 @@ final class Updater {
     private final Activity activity;private final Store store;
     private boolean busy=false;
     Updater(Activity a,Store s){activity=a;store=s;}
+    private String tr(String label){return UiText.tr(store.prefs.getString("language","en"),label);}
     void check(boolean automatic){
         if(busy)return;
         if(activity.getPackageName().endsWith(".debug")){
             if(!automatic)show("Update checks","This is a test build. Install a signed release to enable in-app updates.");return;
         }
         if(PlaybackService.active){if(!automatic)show("Meditation in progress","Check for updates after the session.");return;}
-        busy=true;if(!automatic)android.widget.Toast.makeText(activity,"Checking official releases…",android.widget.Toast.LENGTH_SHORT).show();
+        busy=true;if(!automatic)android.widget.Toast.makeText(activity,tr("Checking official releases…"),android.widget.Toast.LENGTH_SHORT).show();
         new Thread(()->{
             try{
                 String current=activity.getPackageManager().getPackageInfo(activity.getPackageName(),0).versionName;
@@ -34,7 +35,7 @@ final class Updater {
                 String tag=release.optString("tag_name");
                 if(release.optBoolean("draft")||release.optBoolean("prerelease"))throw new IOException("Not stable");
                 if(Rotation.compareVersions(tag,current)<=0){
-                    post(()->{busy=false;if(!automatic)show("Up to date","Installed version "+current);});return;
+                    post(()->{busy=false;if(!automatic)show("Up to date",tr("Installed version")+" "+current);});return;
                 }
                 JSONArray assets=release.optJSONArray("assets");String candidate="",digest="";
                 if(assets!=null)for(int i=0;i<assets.length();i++){
@@ -47,9 +48,9 @@ final class Updater {
                 if(!expected.equals(candidate)||!digest.matches("sha256:[0-9a-fA-F]{64}"))throw new IOException("Missing verified release asset");
                 String url=candidate,hash=digest.substring(7);
                 store.log("INFO","New stable release available");
-                post(()->{busy=false;new AlertDialog.Builder(activity).setTitle("Update available · "+tag)
-                    .setMessage("Download the official signed APK? Your settings and discourse progress stay on this device.")
-                    .setNegativeButton("Later",null).setPositiveButton("Download update",(d,w)->download(url,hash,tag)).show();});
+                post(()->{busy=false;new AlertDialog.Builder(activity).setTitle(tr("Update available")+" · "+tag)
+                    .setMessage(tr("Download the official signed APK? Your settings and discourse progress stay on this device."))
+                    .setNegativeButton(tr("Later"),null).setPositiveButton(tr("Download update"),(d,w)->download(url,hash,tag)).show();});
             }catch(FileNotFoundException e){store.log("INFO","No published stable release");post(()->{busy=false;if(!automatic)show("No release yet","The next signed GitHub release will appear here.");});}
             catch(Exception e){store.log("ERROR","Update check failed: "+e.getClass().getSimpleName());post(()->{busy=false;if(!automatic)show("Update check failed","No update was installed. Check the internet and official releases. See Diagnostics for details.");});}
         },"update-check").start();
@@ -57,7 +58,7 @@ final class Updater {
     private void download(String url,String hash,String tag){
         if(busy)return;
         if(PlaybackService.active){show("Meditation in progress","Install after the session.");return;}
-        busy=true;android.widget.Toast.makeText(activity,"Downloading and verifying update…",android.widget.Toast.LENGTH_LONG).show();
+        busy=true;android.widget.Toast.makeText(activity,tr("Downloading and verifying update…"),android.widget.Toast.LENGTH_LONG).show();
         new Thread(()->{
             File finalFile=new File(activity.getCacheDir(),UpdateProvider.APK);
             File temp=new File(activity.getCacheDir(),"update-download.apk");
@@ -98,9 +99,9 @@ final class Updater {
     private void installPrompt(){
         if(PlaybackService.active){show("Update verified","Finish the meditation, then check for the update again.");return;}
         if(!activity.getPackageManager().canRequestPackageInstalls()){
-            new AlertDialog.Builder(activity).setTitle("Allow installation")
-                .setMessage("Android requires your permission to install an update from White Robe. Enable it only if you trust this app, then return and tap Check for updates again.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Open settings",(d,w)->{
+            new AlertDialog.Builder(activity).setTitle(tr("Allow installation"))
+                .setMessage(tr("Android requires your permission to install an update from White Robe. Enable it only if you trust this app, then return and tap Check for updates again."))
+                .setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Open settings"),(d,w)->{
                     activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+activity.getPackageName())));
                 }).show();return;
         }
@@ -110,7 +111,7 @@ final class Updater {
         catch(Exception e){store.log("ERROR","Installer launch failed: "+e.getClass().getSimpleName());show("Install failed","Open the official GitHub release page instead.");}
     }
     private void post(Runnable r){activity.runOnUiThread(()->{if(!activity.isFinishing()&&!activity.isDestroyed())r.run();});}
-    private void show(String title,String message){new AlertDialog.Builder(activity).setTitle(title).setMessage(message).setPositiveButton("OK",null).show();}
+    private void show(String title,String message){new AlertDialog.Builder(activity).setTitle(tr(title)).setMessage(tr(message)).setPositiveButton(tr("OK"),null).show();}
     private static byte[] read(String url,int max)throws Exception{
         HttpURLConnection c=connect(url);try(InputStream input=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] b=new byte[8192];int n;while((n=input.read(b))!=-1){if(out.size()+n>max)throw new IOException("Response too large");out.write(b,0,n);}return out.toByteArray();

@@ -21,6 +21,16 @@ public class RotationTest {
         eq(Rotation.remaining(3000000,2999000),1000L);
         eq(Rotation.remaining(100,101),0L);
         eq(Rotation.clock(3000000),"50:00");
-        System.out.println("17 playlist/version checks passed.");
+        boolean[] available={true,false,true};
+        List<Integer> choices=Rotation.configuredCategories(List.of(0,1,2,0),available);
+        eq(choices,List.of(0,2,0));
+        eq(Rotation.closingCategory(choices,0,-1,false,available),0);
+        eq(Rotation.closingCategory(choices,1,-1,false,available),2);
+        eq(Rotation.closingCategory(choices,3,-1,false,available),0);
+        eq(Rotation.closingCategory(choices,0,2,true,available),2);
+        eq(Rotation.closingCategory(choices,0,2,false,available),0);
+        eq(Rotation.closingCategory(choices,0,1,true,available),0);
+        eq(Rotation.configuredCategories(List.of(0,1,2),new boolean[]{false,false,false}),List.of());
+        System.out.println("25 playlist/version/closing checks passed.");
     }
 }

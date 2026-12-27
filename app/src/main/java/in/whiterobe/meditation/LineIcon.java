@@ -6,8 +6,9 @@ import android.view.View;
 
 /** Small consistent stroke icons for navigation and stage cards. */
 final class LineIcon extends View {
-    private final String name;private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private String name;private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     LineIcon(Context c,String name,int color){super(c);this.name=name;p.setColor(color);p.setStrokeWidth(1.7f);p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
+    void setName(String value){if(!name.equals(value)){name=value;invalidate();}}
     @Override protected void onDraw(Canvas c){
         super.onDraw(c);float size=Math.min(getWidth(),getHeight());c.save();c.translate((getWidth()-size)/2,(getHeight()-size)/2);c.scale(size/24,size/24);
         Path path=new Path();
@@ -23,6 +24,16 @@ final class LineIcon extends View {
             case "chevron":path.moveTo(9,6);path.lineTo(15,12);path.lineTo(9,18);break;
             case "check":path.moveTo(5,12);path.lineTo(10,17);path.lineTo(20,6);break;
             case "play":path.moveTo(8,5);path.lineTo(20,12);path.lineTo(8,19);path.close();break;
+            case "pause":c.drawLine(8,5,8,19,p);c.drawLine(16,5,16,19,p);break;
+            case "stop":c.drawRoundRect(6,6,18,18,1.5f,1.5f,p);break;
+            case "next":path.moveTo(4,5);path.lineTo(16,12);path.lineTo(4,19);path.close();c.drawLine(19,5,19,19,p);break;
+            case "rewind":path.moveTo(9,5);path.lineTo(2,12);path.lineTo(9,19);path.close();path.moveTo(20,5);path.lineTo(13,12);path.lineTo(20,19);path.close();break;
+            case "back":path.moveTo(14,5);path.lineTo(7,12);path.lineTo(14,19);break;
+            case "up":path.moveTo(6,14);path.lineTo(12,8);path.lineTo(18,14);break;
+            case "down":path.moveTo(6,10);path.lineTo(12,16);path.lineTo(18,10);break;
+            case "trash":path.moveTo(4,6);path.lineTo(20,6);path.moveTo(9,6);path.lineTo(9,3);path.lineTo(15,3);path.lineTo(15,6);path.moveTo(6,6);path.lineTo(7,21);path.lineTo(17,21);path.lineTo(18,6);c.drawLine(10,10,10,17,p);c.drawLine(14,10,14,17,p);break;
+            case "more":c.drawCircle(5,12,1.1f,p);c.drawCircle(12,12,1.1f,p);c.drawCircle(19,12,1.1f,p);break;
+            case "edit":path.moveTo(4,20);path.lineTo(5,15);path.lineTo(17,3);path.lineTo(21,7);path.lineTo(9,19);path.close();path.moveTo(14,6);path.lineTo(18,10);break;
             case "globe":c.drawCircle(12,12,9,p);c.drawOval(8,3,16,21,p);c.drawLine(3,12,21,12,p);break;
             default: c.drawCircle(12,12,8,p);
         }

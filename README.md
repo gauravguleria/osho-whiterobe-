@@ -5,8 +5,9 @@ This project is not affiliated with Osho organizations. Audio is not bundled; us
 
 ## Features
 
-- Guided first-run setup: choose English or Hindi, celebration, discourse, closing categories and optional gathering music. Each step can be skipped.
-- Simplified Library with separate stage editors, a compact Home playlist, icon navigation and advanced options on demand.
+- Guided first-run setup: choose English, Hindi or Russian, celebration, discourse, closing categories and optional gathering music. Each step can be skipped.
+- Simplified Library with green stage switches in chronological order, visible reorder/remove controls, a compact Home playlist, icon navigation and advanced options on demand.
+- Three bundled, credited historic portraits, a language dropdown, folder-only first-run setup, and optional individual files in Library.
 
 - One Play button for a configurable gathering, celebration and silence,
   discourse/jokes, and closing session.
@@ -18,11 +19,11 @@ This project is not affiliated with Osho organizations. Audio is not bundled; us
   until the budget is used or the series ends. Completed series cycle to the
   beginning on the next session. Each configured source has independent progress.
 - Closing category rotation (Music, Kirtan, Gibberish), adjustable frequency
-  or an arbitrary closing playlist.
+  or an arbitrary closing playlist in advanced closing options. One closing activity per session by default, with a one-day override.
 - Local meditation history (1,000 track events), local diagnostics (500 events),
   export of redacted troubleshooting logs, reusable configuration profiles.
 - Foreground Android playback service, lock-screen notification controls,
-  pause/resume/skip/stop. Audio focus loss or headphone connection loss pauses.
+  pause/resume/skip/stop, an interactive track-position slider and a 15-second rewind. Seeking saves the actual discourse cursor without consuming the configured listening-time budget. Audio focus loss or headphone connection loss pauses.
 - Dark gold interface with an included, credited Osho portrait and a user-selected portrait option.
 - Check for updates, optional automatic daily check on app launch, verified
   signed release download/install with Android user confirmation.
@@ -60,7 +61,7 @@ Do not distribute debug builds as production updates.
 
 ## Official updates
 
-The release job is manual-only, main-only and uses a permanent signing key
+The release job runs only on trusted main, either for a version bump in app/build.gradle or a manual dispatch, and uses a permanent signing key
 supplied by the maintainer. The first official release requires one-time setup
 on the repository owner's trusted Linux laptop (Debian/Ubuntu):
 
@@ -88,7 +89,7 @@ The previous debug installation remains separate and its settings do not
 migrate automatically. Subsequent signed updates retain official app data.
 
 Update both versionCode and versionName in app/build.gradle, ensure CI passes,
-then run Actions → Publish signed Android release from main. This builds,
+then push the intentional version bump to main (or run Actions → Publish signed Android release manually). The release preflight rejects existing/downgraded versions and non-increasing version codes. This builds,
 verifies and publishes the signed APK as an official release with its SHA-256.
 The app checks the official GitHub release asset digest and signing certificate
 before handing the APK to Android's installer. Installation requires user approval.

@@ -18,7 +18,7 @@ credentials, audio files, personal information or full private file paths.
   `pull_request_target` builds of untrusted code. CI uses read-only permissions.
 * Configure Environment **release** with deployment branches restricted to
   main. Put signing secrets in that environment (not repository files).
-  Only run Publish signed Android release after inspecting and testing the code.
+  Only push an app/build.gradle version bump to main after inspecting and testing the code. The release workflow then runs the checks before signing and rejects an existing or decreasing version. Manual release dispatch remains available.
   If another trusted maintainer is available, require approval for deployments.
 * Enable Dependabot/security alerts and secret scanning/push protection where
   available. Enable private vulnerability reporting.

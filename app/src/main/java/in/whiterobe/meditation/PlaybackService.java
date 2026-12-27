@@ -10,16 +10,19 @@ import android.net.Uri;
 import java.util.*;
 
 public final class PlaybackService extends Service {
-    static final String START="start", PAUSE="pause", NEXT="next", STOP="stop";
+    static final String START="start", PAUSE="pause", NEXT="next", STOP="stop", SEEK="seek";
+    static final String SEEK_POSITION="position", SEEK_TOKEN="trackToken";
     static volatile boolean active=false,paused=false;
     static volatile String title="",stage="",status="Ready";
-    static volatile long elapsed=0,duration=0;
+    static volatile long elapsed=0,duration=0,trackPosition=0,trackDuration=0,trackToken=0;
+    static volatile boolean seekable=false,timedStage=false;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Store store;private Plan plan;private int entryIndex,trackIndex;
-    private long spent,startPosition,silenceElapsed,silenceStart;
+    private long startPosition,silenceElapsed,silenceStart;
+    private final PlaybackTiming timing=new PlaybackTiming();
     private MediaPlayer player;private MediaSession session;
     private AudioManager audioManager;private AudioFocusRequest focus;
-    private boolean focused,prepared,finishing,recorded,closingDone,receiverRegistered;
+    private boolean focused,prepared,finishing,recorded,closingDone,receiverRegistered,seeking;
     private PowerManager.WakeLock silenceLock;
     private final Runnable ticker=new Runnable(){@Override public void run(){tick();if(active)handler.postDelayed(this,250);}};
     private final BroadcastReceiver noisy=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(active&&!paused){store.log("INFO","Audio route disconnected; paused");togglePause();}}};
@@ -31,6 +34,7 @@ public final class PlaybackService extends Service {
             @Override public void onPlay(){if(active&&paused)togglePause();}
             @Override public void onPause(){if(active&&!paused)togglePause();}
             @Override public void onSkipToNext(){skip();}
+            @Override public void onSeekTo(long position){seek(position,trackToken);}
             @Override public void onStop(){stopSession("Stopped by user");}
         });session.setActive(true);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(noisy,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),Context.RECEIVER_NOT_EXPORTED);
@@ -58,6 +62,7 @@ public final class PlaybackService extends Service {
             }catch(Exception e){fail("Could not start session",e);}
         }else if(active){
             if(PAUSE.equals(action))togglePause();else if(NEXT.equals(action))skip();else if(STOP.equals(action))stopSession("Stopped by user");
+            else if(SEEK.equals(action))seek(intent.getLongExtra(SEEK_POSITION,0),intent.getLongExtra(SEEK_TOKEN,-1));
         }else{stopSelf();}
         return START_NOT_STICKY;
     }
@@ -74,8 +79,9 @@ public final class PlaybackService extends Service {
             if(plan.rotateClosing&&closingDone)store.advanceClosing();
             stopSession("Session complete");return;
         }
-        Plan.Entry e=current();spent=0;trackIndex=e.index;startPosition=e.position;recorded=false;prepared=false;
-        stage=e.stage;title=e.title();status="Preparing";elapsed=0;duration=e.budget;
+        Plan.Entry e=current();timing.reset();trackIndex=e.index;startPosition=e.position;recorded=false;prepared=false;
+        stage=e.stage;title=e.title();status="Preparing";elapsed=0;duration=e.budget;timedStage=e.budget>0;
+        resetTrackState();
         store.log("INFO","Stage started: "+stage+"; entry "+(entryIndex+1)+"/"+plan.entries.size()+"; resume ms="+startPosition);
         if(e.silence){
             releasePlayer();abandon();silenceElapsed=0;silenceStart=SystemClock.elapsedRealtime();
@@ -86,7 +92,7 @@ public final class PlaybackService extends Service {
     }
     private void playTrack(){
         Plan.Entry e=current();releasePlayer();recorded=false;prepared=false;
-        Store.Track t=e.tracks.get(trackIndex);title=t.name;status="Loading audio";elapsed=spent;
+        Store.Track t=e.tracks.get(trackIndex);title=t.name;status="Loading audio";resetTrackState();trackPosition=startPosition;timing.anchor(startPosition);elapsed=timing.elapsed(startPosition);
         store.log("INFO","Loading track "+(trackIndex+1)+"/"+e.tracks.size());
         try{
             final MediaPlayer mp=new MediaPlayer();player=mp;
@@ -96,22 +102,23 @@ public final class PlaybackService extends Service {
             mp.setOnPreparedListener(p->{
                 if(player!=p||!active)return;
                 try{
-                    prepared=true;long length=p.getDuration();
+                    prepared=true;long length=p.getDuration();trackDuration=Math.max(0,length);
                     if(startPosition>=length&&length>0){finishTrack(true,"Completed",length);return;}
                     duration=e.budget>0?e.budget:Math.max(0,length-startPosition);
-                    if(startPosition>0){
-                        p.setOnSeekCompleteListener(seeked->{if(player==seeked&&active){seeked.setOnSeekCompleteListener(null);startPrepared();}});
+                    if(startPosition>0&&length>0){
+                        seeking=true;
+                        p.setOnSeekCompleteListener(seeked->{if(player==seeked&&active){seeked.setOnSeekCompleteListener(null);seeking=false;trackPosition=safePosition();timing.anchor(trackPosition);seekable=trackDuration>0;startPrepared();}});
                         p.seekTo(startPosition,MediaPlayer.SEEK_CLOSEST);
-                    }else startPrepared();
+                    }else {trackPosition=safePosition();timing.anchor(trackPosition);seekable=trackDuration>0;startPrepared();}
                 }catch(Exception ex){fail("Audio preparation failed",ex);}
             });
-            mp.setOnCompletionListener(p->{if(player==p&&active)finishTrack(true,"Completed",safePosition());});
+            mp.setOnCompletionListener(p->{if(player==p&&active&&!seeking)finishTrack(true,"Completed",trackDuration>0?trackDuration:safePosition());});
             mp.setOnErrorListener((p,what,extra)->{if(player==p&&active){store.log("ERROR","MediaPlayer error "+what+"/"+extra);stopSession("Playback error. See diagnostics.");}return true;});
             mp.prepareAsync();publish();
         }catch(Exception ex){fail("Could not open audio",ex);}
     }
     private void startPrepared(){
-        if(paused){status="Paused";publish();return;}
+        if(paused||seeking){status=paused?"Paused":"Seeking";publish();return;}
         try{
             if(!focus()){paused=true;status="Audio focus unavailable · tap Resume";publish();return;}
             player.start();status="Playing";publish();
@@ -121,7 +128,7 @@ public final class PlaybackService extends Service {
     private long silencePosition(){return silenceElapsed+(paused?0:Math.max(0,SystemClock.elapsedRealtime()-silenceStart));}
     private long lastCheckpoint=0;
     private void tick(){
-        if(!active||finishing||paused)return;
+        if(!active||finishing||paused||seeking)return;
         Plan.Entry e=current();
         if(e.silence){
             elapsed=Math.min(e.budget,silencePosition());duration=e.budget;
@@ -129,7 +136,7 @@ public final class PlaybackService extends Service {
             return;
         }
         if(player==null||!prepared||!player.isPlaying())return;
-        long pos=safePosition();elapsed=spent+Math.max(0,pos-startPosition);
+        long pos=safePosition();trackPosition=pos;elapsed=timing.elapsed(pos);
         if(e.resume&&SystemClock.elapsedRealtime()-lastCheckpoint>=2000){
             store.checkpoint(e.key,e.tracks.get(trackIndex).uri,pos);lastCheckpoint=SystemClock.elapsedRealtime();
         }
@@ -138,20 +145,20 @@ public final class PlaybackService extends Service {
     private void record(Plan.Entry e,String result,long pos){
         if(recorded)return;recorded=true;
         if(e.silence)store.history(e.stage,"Silence",0,pos,result);
-        else store.history(e.stage,e.tracks.get(trackIndex).name,startPosition,Math.max(startPosition,pos),result);
+        else store.history(e.stage,e.tracks.get(trackIndex).name,startPosition,Math.max(0,pos),result);
         store.log("INFO","Entry result: "+result);
     }
     private void finishTrack(boolean eof,String result,long pos){
         if(!active||finishing)return;finishing=true;
         Plan.Entry e=current();Store.Track t=e.tracks.get(trackIndex);
-        spent+=Math.max(0,pos-startPosition);record(e,result,pos);
+        timing.settle(pos);record(e,result,pos);
         if(e.resume){
             if(eof){int next=(trackIndex+1)%e.tracks.size();store.checkpoint(e.key,e.tracks.get(next).uri,0);}
             else store.checkpoint(e.key,t.uri,pos);
         }else if(!e.manual)store.rotated(e.key,t.uri);
         releasePlayer();
         // Continue into the next discourse when the configured daily budget remains.
-        if(e.resume&&eof&&e.budget>0&&spent<e.budget&&trackIndex+1<e.tracks.size()){
+        if(e.resume&&eof&&e.budget>0&&timing.elapsed(pos)<e.budget&&trackIndex+1<e.tracks.size()){
             trackIndex++;startPosition=0;finishing=false;playTrack();return;
         }
         if(e.stage.startsWith("Closing"))closingDone=true;
@@ -167,7 +174,7 @@ public final class PlaybackService extends Service {
         if(!active||finishing)return;
         Plan.Entry e=current();
         if(e.silence){finishSilence("Skipped");return;}
-        long pos=safePosition();record(e,"Skipped",pos);if(e.resume)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,pos);
+        long pos=seeking?trackPosition:safePosition();record(e,"Skipped",pos);if(e.resume)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,pos);
         releasePlayer();entryIndex++;beginEntry();
     }
     private void togglePause(){
@@ -177,26 +184,55 @@ public final class PlaybackService extends Service {
             if(e.silence){silenceElapsed=silencePosition();unlockSilence();}
             else if(player!=null&&prepared){
                 try{if(player.isPlaying())player.pause();}catch(Exception ignored){}
-                if(e.resume)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,safePosition());
+                if(e.resume&&!seeking)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,safePosition());
             }
             paused=true;abandon();status="Paused";store.log("INFO","Session paused");
         }else{
             paused=false;
             if(e.silence){silenceStart=SystemClock.elapsedRealtime();silenceLock.acquire(Math.max(1000,e.budget-silenceElapsed+60000));status="Silence";}
-            else if(prepared)startPrepared();else status="Loading audio";
+            else if(prepared&&!seeking)startPrepared();else status=seeking?"Seeking":"Loading audio";
             store.log("INFO","Resume requested");
         }
         publish();
     }
+    private void resetTrackState(){trackToken++;trackPosition=0;trackDuration=0;seekable=false;seeking=false;}
+    private void seek(long requested,long token){
+        if(!active||finishing||seeking||!prepared||!seekable||token!=trackToken||player==null||current().silence)return;
+        final MediaPlayer seekingPlayer=player;
+        final Plan.Entry e=current();
+        long before=safePosition();
+        long target=PlaybackTiming.clampSeek(requested,trackDuration);
+        timing.settle(before);elapsed=timing.elapsed(before);trackPosition=before;
+        seeking=true;seekable=false;
+        try{
+            if(seekingPlayer.isPlaying())seekingPlayer.pause();
+            // On interruption, keep the last confirmed cursor until the seek completes.
+            if(e.resume)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,before);
+            status="Seeking";publish();
+            seekingPlayer.setOnSeekCompleteListener(p->{
+                if(player!=p||!active||trackToken!=token)return;
+                p.setOnSeekCompleteListener(null);seeking=false;trackPosition=safePosition();
+                timing.anchor(trackPosition);seekable=trackDuration>0;
+                if(e.resume)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,trackPosition);
+                store.log("INFO","Audio seek completed");
+                startPrepared();
+            });
+            seekingPlayer.seekTo(target,MediaPlayer.SEEK_CLOSEST);
+        }catch(Exception ex){
+            seekingPlayer.setOnSeekCompleteListener(null);seeking=false;
+            trackPosition=safePosition();timing.anchor(trackPosition);seekable=trackDuration>0;
+            store.log("WARN","Audio seek unavailable: "+ex.getClass().getSimpleName());startPrepared();
+        }
+    }
     private void unlockSilence(){if(silenceLock!=null&&silenceLock.isHeld())silenceLock.release();}
-    private void releasePlayer(){if(player!=null){MediaPlayer old=player;player=null;try{old.reset();old.release();}catch(Exception ignored){}}prepared=false;}
+    private void releasePlayer(){if(player!=null){MediaPlayer old=player;player=null;try{old.reset();old.release();}catch(Exception ignored){}}prepared=false;seekable=false;seeking=false;}
     private void fail(String message,Exception e){store.log("ERROR",message+": "+e.getClass().getSimpleName());stopSession(message+". See diagnostics.");}
     private void stopSession(String result){
         if(active&&plan!=null&&entryIndex<plan.entries.size()){
-            Plan.Entry e=current();long pos=e.silence?Math.min(e.budget,silencePosition()):safePosition();
+            Plan.Entry e=current();long pos=e.silence?Math.min(e.budget,silencePosition()):(seeking?trackPosition:safePosition());
             record(e,"Interrupted",pos);if(e.resume&&!e.silence)store.checkpoint(e.key,e.tracks.get(trackIndex).uri,pos);
         }
-        active=false;paused=false;status=result;stage="";title="";elapsed=0;duration=0;
+        active=false;paused=false;status=result;stage="";title="";elapsed=0;duration=0;timedStage=false;resetTrackState();
         if(store!=null)store.log("INFO",result);
         handler.removeCallbacks(ticker);releasePlayer();unlockSilence();abandon();
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
@@ -204,19 +240,20 @@ public final class PlaybackService extends Service {
     private PendingIntent control(String action,int code){
         return PendingIntent.getService(this,code,new Intent(this,PlaybackService.class).setAction(action),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
     }
+    private String tr(String label){return UiText.tr(store.prefs.getString("language","en"),label);}
     private Notification notification(){
         PendingIntent open=PendingIntent.getActivity(this,1,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this,"playback").setSmallIcon(in.whiterobe.meditation.R.drawable.ic_logo)
-            .setContentTitle(stage).setContentText(title+" · "+status).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-            .addAction(new Notification.Action.Builder(null,paused?"Resume":"Pause",control(PAUSE,2)).build())
-            .addAction(new Notification.Action.Builder(null,"Next",control(NEXT,3)).build())
-            .addAction(new Notification.Action.Builder(null,"Stop",control(STOP,4)).build())
+            .setContentTitle(tr(stage)).setContentText(title+" · "+tr(status)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(new Notification.Action.Builder(null,tr(paused?"Resume":"Pause"),control(PAUSE,2)).build())
+            .addAction(new Notification.Action.Builder(null,tr("Next"),control(NEXT,3)).build())
+            .addAction(new Notification.Action.Builder(null,tr("Stop"),control(STOP,4)).build())
             .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1,2)).build();
     }
     private void publish(){
         if(!active)return;
-        session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP)
-            .setState(paused?PlaybackState.STATE_PAUSED:PlaybackState.STATE_PLAYING,elapsed,paused?0:1).build());
+        session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP|(seekable?PlaybackState.ACTION_SEEK_TO:0))
+            .setState(paused?PlaybackState.STATE_PAUSED:PlaybackState.STATE_PLAYING,trackDuration>0?trackPosition:elapsed,paused||seeking?0:1).build());
         getSystemService(NotificationManager.class).notify(42,notification());
     }
     @Override public void onDestroy(){

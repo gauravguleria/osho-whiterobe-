@@ -1,6 +1,9 @@
 name: Publish signed Android release
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['app/build.gradle']
 permissions:
   contents: write
 concurrency:
@@ -16,13 +19,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check that this is a new release version
+        id: preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-preflight.sh
       - name: Configure Java and SDK
+        if: steps.preflight.outputs.publish == 'true'
         run: bash scripts/setup-android-ci.sh
       - name: Run checks
+        if: steps.preflight.outputs.publish == 'true'
         run: |
           bash tests/run.sh
           bash scripts/gradle-ci.sh :app:lintDebug
       - name: Build signed release
+        if: steps.preflight.outputs.publish == 'true'
         env:
           KEYSTORE_B64: ${{ secrets.WHITE_ROBE_KEYSTORE_B64 }}
           WHITE_ROBE_STORE_PASSWORD: ${{ secrets.WHITE_ROBE_STORE_PASSWORD }}
@@ -42,16 +54,31 @@ jobs:
           unset KEYSTORE_B64
           bash scripts/gradle-ci.sh :app:assembleRelease
       - name: Verify APK and prepare release
+        if: steps.preflight.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_TAG: ${{ steps.preflight.outputs.previous }}
         run: |
           set -euo pipefail
           cp app/build/outputs/apk/release/app-release.apk white-robe-release.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs white-robe-release.apk
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --verbose --print-certs white-robe-release.apk
+          new_cert=$("$signer" verify --print-certs white-robe-release.apk | grep -E '^Signer #[0-9]+ certificate SHA-256 digest:')
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            prior=$(mktemp -d)
+            trap 'rm -rf "$prior"' EXIT
+            gh release download "$PREVIOUS_TAG" --pattern white-robe-release.apk --dir "$prior"
+            old_cert=$("$signer" verify --print-certs "$prior/white-robe-release.apk" | grep -E '^Signer #[0-9]+ certificate SHA-256 digest:')
+            [[ "$old_cert" == "$new_cert" ]] || { echo 'Signing certificate changed; release rejected.'; exit 1; }
+          fi
           sha256sum white-robe-release.apk > white-robe-release.apk.sha256
       - name: Publish official release
+        if: steps.preflight.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.preflight.outputs.version }}
         run: |
           set -euo pipefail
-          version=$(sed -n "s/^[[:space:]]*versionName '\([0-9][0-9.]*\)'$/\1/p" app/build.gradle)
+          version="$RELEASE_VERSION"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release create "v$version" white-robe-release.apk white-robe-release.apk.sha256 --target "$GITHUB_SHA" --title "White Robe v$version" --generate-notes --latest

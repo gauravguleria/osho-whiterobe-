@@ -18,6 +18,17 @@ public final class Rotation {
         if(alreadyPlayedToday&&ids.contains(previous))return ids.indexOf(previous);
         return choose(ids,previous);
     }
+    /** Effective closing schedule contains only categories with configured audio. */
+    public static java.util.List<Integer> configuredCategories(java.util.List<Integer> sequence,boolean[] available){
+        java.util.List<Integer> result=new java.util.ArrayList<>();
+        for(int category:sequence)if(category>=0&&category<available.length&&available[category])result.add(category);
+        return result;
+    }
+    public static int closingCategory(java.util.List<Integer> sequence,int nextIndex,int override,boolean manual,boolean[] available){
+        if(manual&&override>=0&&override<available.length&&available[override])return override;
+        if(sequence.isEmpty())throw new IllegalArgumentException("Set a valid closing rotation.");
+        return sequence.get(Math.floorMod(nextIndex,sequence.size()));
+    }
     public static int compareNames(String a, String b) {
         // Natural order (2 before 10), without integer overflow.
         int i=0,j=0;

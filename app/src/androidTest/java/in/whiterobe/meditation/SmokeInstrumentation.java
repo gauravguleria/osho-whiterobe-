@@ -19,7 +19,7 @@ public final class SmokeInstrumentation extends Instrumentation {
         if (node == null) return null;
         CharSequence value = node.getText();
         if (value != null && node.isEnabled() && node.isVisibleToUser()
-                && (prefix ? value.toString().startsWith(label) : label.contentEquals(value))
+                && (prefix ? value.toString().startsWith(label) : label.equalsIgnoreCase(value.toString()))
                 && (!click || node.isClickable())) return node;
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo found = search(node.getChild(i), label, prefix, click);

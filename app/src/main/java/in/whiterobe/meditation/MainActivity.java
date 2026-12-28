@@ -31,14 +31,14 @@ public final class MainActivity extends Activity {
     private static final int TODAY=0,LIBRARY=1,HISTORY=2,SETTINGS=3,SESSION=4;
     private static final int FOLDER=11,FILE=12,PORTRAIT=13,EXPORT=14;
     private Store store;private Updater updater;
-    private JSONObject config,manualConfig;private boolean manual=false,editingManual=false,busy=false;
-    private int tab=0,pickStage,pickIndex,stageDetail=-1,wizardStep=-1;private boolean pickClosing,planReady=false;
+    private JSONObject config,manualConfig,manualDraft;private String draftDate="";private boolean manual=false,editingManual=false,busy=false;
+    private int tab=0,pickStage,pickIndex,stageDetail=-1,wizardStep=-1;private boolean pickClosing,pickManual,planReady=false;
     private String language="en";
     private static final int[] PORTRAITS={R.drawable.osho_portrait,R.drawable.osho_portrait2,R.drawable.osho_portrait3};
     private static final String[] STAGE_ICONS={"headphones","music","book","lotus"};
     private LinearLayout root,body,playerBox,previewBox,startDock,modeActions,queueBox; private TextView stageCounter; private long renderedQueue=-1; private String renderedStatus="";  private TextView nowTitle,nowStatus,nowTime;private SeekBar progress;
     private FrameLayout pauseButton,rewindButton;private Button startButton;private boolean draggingSeek,wasRunning;private long dragToken,dragDuration;private final Handler handler=new Handler(Looper.getMainLooper());
-    private int renderId=0,previewGeneration=0,previewFailureStage=-1;private long startingAt=0;
+    private int renderId=0,previewGeneration=0,previewFailureStage=-1;private String previewPlan="",previewDate="";private long startingAt=0;
     private final Runnable refresh=new Runnable(){@Override public void run(){refreshPlayer();handler.postDelayed(this,500);}};
     @Override public void onCreate(Bundle state){
         store=new Store(this);appearance=store.prefs.getString("appearance","system");
@@ -53,7 +53,11 @@ public final class MainActivity extends Activity {
         if(date.equals(store.prefs.getString("manualDate",""))&&store.prefs.contains("manualConfig")){
             manualConfig=Store.obj(store.prefs.getString("manualConfig","{}"));manual=store.prefs.getBoolean("manual",false);
         }else manualConfig=Store.obj(config.toString());
-        if(state!=null){tab=state.getInt("tab");editingManual=state.getBoolean("editing");pickStage=state.getInt("pickStage");pickIndex=state.getInt("pickIndex");pickClosing=state.getBoolean("pickClosing");stageDetail=state.getInt("stageDetail",-1);wizardStep=state.getInt("wizardStep",-1);}
+        if(state!=null){tab=state.getInt("tab");editingManual=state.getBoolean("editing");pickStage=state.getInt("pickStage");pickIndex=state.getInt("pickIndex");pickClosing=state.getBoolean("pickClosing");pickManual=state.getBoolean("pickManual");stageDetail=state.getInt("stageDetail",-1);wizardStep=state.getInt("wizardStep",-1);
+            draftDate=state.getString("draftDate","");String draft=state.getString("manualDraft","");
+            if(editingManual&&date.equals(draftDate)&&!draft.isEmpty())manualDraft=Store.obj(draft);
+            else if(editingManual){editingManual=false;stageDetail=-1;tab=TODAY;}
+        }
         else if(PlaybackService.active){tab=SESSION;}
         else if(!store.prefs.getBoolean("guidedSetupComplete",false)){
             wizardStep=Math.max(0,Math.min(4,store.prefs.getInt("wizardStep",0)));
@@ -61,16 +65,24 @@ public final class MainActivity extends Activity {
         }
         store.prefs.edit().putBoolean("wizardOrderV2",true).apply();
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-        getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        applySystemBarAppearance();
         render();handler.post(refresh);
         long day=System.currentTimeMillis()/86400000L;
         if(config.optBoolean("autoCheck",true)&&store.prefs.getLong("lastCheckDay",-1)!=day&&!PlaybackService.active){
             store.prefs.edit().putLong("lastCheckDay",day).apply();updater.check(true);
         }
     }
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",tab);out.putBoolean("editing",editingManual);out.putInt("pickStage",pickStage);out.putInt("pickIndex",pickIndex);out.putBoolean("pickClosing",pickClosing);out.putInt("stageDetail",stageDetail);out.putInt("wizardStep",wizardStep);}
+    private void applySystemBarAppearance(){
+        if(Build.VERSION.SDK_INT>=30){
+            android.view.WindowInsetsController controller=getWindow().getInsetsController();
+            if(controller!=null){int mask=android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;controller.setSystemBarsAppearance(dark?0:mask,mask);}
+        }else getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    }
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)applySystemBarAppearance();}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",tab);out.putBoolean("editing",editingManual);if(editingManual&&manualDraft!=null){out.putString("manualDraft",manualDraft.toString());out.putString("draftDate",draftDate);}out.putInt("pickStage",pickStage);out.putInt("pickIndex",pickIndex);out.putBoolean("pickClosing",pickClosing);out.putBoolean("pickManual",pickManual);out.putInt("stageDetail",stageDetail);out.putInt("wizardStep",wizardStep);}
+    @Override protected void onResume(){super.onResume();if(store!=null&&expireManual())render();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy();}
-    @Override public void onBackPressed(){if(wizardStep>=0){if(wizardStep>0)wizardGo(wizardStep-1);else finishWizard();}else if(stageDetail>=0){stageDetail=-1;render();}else if(editingManual){editingManual=false;tab=0;render();}else if(tab!=0){tab=0;render();}else super.onBackPressed();}
+    @Override public void onBackPressed(){if(wizardStep>=0){if(wizardStep>0)wizardGo(wizardStep-1);else finishWizard();}else if(stageDetail>=0){stageDetail=-1;render();}else if(editingManual){navigate(TODAY);}else if(tab!=0){tab=0;render();}else super.onBackPressed();}
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
     private GradientDrawable border(int color,int radius,int stroke){GradientDrawable d=bg(color,radius);d.setStroke(dp(1),stroke);return d;}
@@ -93,13 +105,13 @@ public final class MainActivity extends Activity {
     private void divider(LinearLayout parent){View line=new View(this);line.setBackgroundColor(OUTLINE);parent.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));}
     private Button button(String value,boolean primary,Runnable r){
         Button b=new Button(this);b.setText(tr(value));b.setAllCaps(false);b.setTypeface(boldFont);b.setTextSize(15);b.setTextColor(primary?ON_PRIMARY:WHITE);b.setLetterSpacing(0);b.setIncludeFontPadding("hi".equals(language));b.setGravity(Gravity.CENTER);
-        b.setStateListAnimator(null);b.setElevation(0);b.setBackgroundTintList(null);b.setBackground(ripple(primary?bg(GOLD,12):border(CARD,12,OUTLINE),12));
+        b.setStateListAnimator(null);b.setElevation(0);b.setBackgroundTintList(null);b.setBackground(ripple(primary?bg(GOLD,8):border(CARD,8,OUTLINE),8));
         b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(12),dp(9),dp(12),dp(9));b.setOnClickListener(v->r.run());return b;
     }
     private Button textButton(String value,Runnable r){
-        Button b=button(value,false,r);b.setTextColor(GOLD);b.setBackground(ripple(bg(Color.TRANSPARENT,12),12));return b;
+        Button b=button(value,false,r);b.setTextColor(GOLD);b.setBackground(ripple(bg(Color.TRANSPARENT,8),8));return b;
     }
-    private Button secondaryButton(String value,Runnable r){Button b=button(value,false,r);b.setBackground(ripple(bg(CARD2,12),12));b.setTextColor(ON_SECONDARY);return b;}
+    private Button secondaryButton(String value,Runnable r){Button b=button(value,false,r);b.setBackground(ripple(bg(CARD2,8),8));b.setTextColor(ON_SECONDARY);return b;}
     private void buttonIcon(Button b,String label,int res,int color){
         String translated=tr(label);SpannableString value=new SpannableString("  "+translated);Drawable d=getDrawable(res).mutate();d.setTint(color);d.setBounds(0,0,dp(20),dp(20));value.setSpan(new ImageSpan(d,ImageSpan.ALIGN_BOTTOM),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);b.setText(value);b.setContentDescription(translated);
     }
@@ -152,7 +164,7 @@ public final class MainActivity extends Activity {
         tap(row,action,tr(title)+(detail==null?"":" · "+detail));add(parent,row,8);return row;
     }
     private void render(){
-        renderId++;playerBox=null;startButton=null;startDock=null;previewBox=null;modeActions=null;queueBox=null;draggingSeek=false;planReady=false;previewFailureStage=-1;renderedQueue=-1;renderedStatus="";
+        renderId++;previewPlan="";previewDate="";playerBox=null;startButton=null;startDock=null;previewBox=null;modeActions=null;queueBox=null;draggingSeek=false;planReady=false;previewFailureStage=-1;renderedQueue=-1;renderedStatus="";
         wasRunning=PlaybackService.active;root=vertical();root.setBackgroundColor(BG);
         if(Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,insets)->{
             android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;
@@ -178,7 +190,7 @@ public final class MainActivity extends Activity {
         if(tab==TODAY){if(!PlaybackService.active)preview();refreshPlayer();}
         else if(tab==SESSION)refreshPlayer();
     }
-    private void navigate(int target){editingManual=false;stageDetail=-1;tab=target;render();}
+    private void navigate(int target){discardDraft();stageDetail=-1;tab=target;render();}
     private void mainHeader(){
         LinearLayout line=horizontal();addIcon(line,"meditation",GOLD,24);TextView brand=bold("White Robe",16,WHITE);weight(line,brand,8);
         putIconButton(line,iconButton(dark?"sun":"moon","Toggle theme",false,this::toggleTheme),0);
@@ -204,7 +216,7 @@ public final class MainActivity extends Activity {
     private void chooseAppearance(){new AlertDialog.Builder(this).setTitle(tr("Appearance")).setSingleChoiceItems(Arrays.stream(Appearance.LABELS).map(this::tr).toArray(String[]::new),Appearance.index(appearance),(d,w)->{d.dismiss();selectAppearance(Appearance.MODES[w]);}).setNegativeButton(tr("Cancel"),null).show();}
     private String sessionTime(){return sessionTime(manual?manualConfig:config);}
     private String sessionTime(JSONObject cfg){String raw=cfg.optString("startTime","18:40");try{String[] p=raw.split(":");int h=Integer.parseInt(p[0]);return (h%12==0?12:h%12)+":"+p[1]+(h>=12?" PM":" AM");}catch(Exception e){return raw;}}
-    private TextView readiness;
+    private TextView readiness;private boolean wizardFolderReady;private Button wizardNext;
     private void statusPill(TextView t,boolean ready){t.setTextColor(ready?ON_HIGHLIGHT:AMBER);t.setBackground(bg(ready?HIGHLIGHT:WARNING,99));t.setPadding(dp(8),dp(4),dp(8),dp(4));}
     private void home(){
         LinearLayout hero=horizontal();hero.addView(portrait(0),new LinearLayout.LayoutParams(dp(64),dp(80)));
@@ -219,14 +231,35 @@ public final class MainActivity extends Activity {
         previewBox=vertical();add(body,previewBox,16);
         if(PlaybackService.active){LinearLayout c=card(previewBox);add(c,bold(tr(PlaybackService.stage)+" · "+tr(PlaybackService.status),13,GREEN),0);add(c,heading(PlaybackService.title,19),6);}
     }
-    private void customizeToday(){if(!manual)manualConfig=Store.obj(config.toString());manual=true;saveManual();editingManual=true;stageDetail=-1;tab=LIBRARY;render();}
+    private void customizeToday(){openTodayDraft(-1);}
+    private void openTodayDraft(int detail){
+        expireManual();manualDraft=Store.obj((manual?manualConfig:config).toString());draftDate=Store.today();editingManual=true;
+        stageDetail=detail;tab=LIBRARY;render();
+    }
+    private void discardDraft(){manualDraft=null;draftDate="";editingManual=false;}
+    private boolean expireManual(){
+        boolean changed=false;String date=Store.today();
+        if(manual&&!date.equals(store.prefs.getString("manualDate",""))){manual=false;manualConfig=Store.obj(config.toString());saveManual();changed=true;}
+        if(editingManual&&!date.equals(draftDate)){discardDraft();stageDetail=-1;tab=TODAY;changed=true;}
+        return changed;
+    }
+    private void applyTodayDraft(){
+        if(expireManual()){render();return;}
+        if(manualDraft==null){navigate(TODAY);return;}
+        // Editing and canceling never mutate the applied settings or course cursor.
+        if(!manualDraft.toString().equals((manual?manualConfig:config).toString())){
+            manualConfig=Store.obj(manualDraft.toString());manual=true;saveManual();
+        }
+        navigate(TODAY);
+    }
     private void continueSetup(){
         JSONObject cfg=manual?manualConfig:config;
         stageDetail=previewFailureStage;
         if(stageDetail<0)for(int stage=0;stage<4;stage++){
             if(store.stage(cfg,stage).optBoolean("enabled")&&!configuredStage(cfg,stage)){stageDetail=stage;break;}
         }
-        editingManual=manual;tab=LIBRARY;render();
+        if(manual){openTodayDraft(stageDetail);return;}
+        discardDraft();tab=LIBRARY;render();
     }
     private void session(){
         LinearLayout top=horizontal();putIconButton(top,iconButton("back","Back",false,()->navigate(TODAY)),0);stageCounter=bold("Today's session",13,MUTED);weight(top,stageCounter,4);putIconButton(top,iconButton(dark?"sun":"moon","Toggle theme",false,this::toggleTheme),0);add(body,top,0);
@@ -253,7 +286,7 @@ public final class MainActivity extends Activity {
         controls.setBackground(border(BG,0,Color.TRANSPARENT));
         rewindButton=styledIconButton("rewind","Back 10 seconds",CARD,WHITE,()->seek(Math.max(0,PlaybackService.trackPosition-10000),PlaybackService.trackToken));controlCell(controls,rewindButton,48);
         pauseButton=styledIconButton("pause","Pause",GOLD,ON_PRIMARY,()->control(PlaybackService.PAUSE));controlCell(controls,pauseButton,56);
-        controlCell(controls,styledIconButton("next","Next",CARD,WHITE,()->new AlertDialog.Builder(this).setTitle(tr("Skip current audio?")).setMessage(tr("Discourse progress will be saved.")).setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Next"),(d,w)->control(PlaybackService.NEXT)).show()),48);
+        controlCell(controls,styledIconButton("next","Next",CARD,WHITE,()->new AlertDialog.Builder(this).setTitle(tr("Skip this playlist entry?")).setMessage(tr("Discourse progress will be saved.")).setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Skip entry"),(d,w)->control(PlaybackService.NEXT)).show()),48);
         controlCell(controls,styledIconButton("stop","Stop",CARD,ERROR,()->new AlertDialog.Builder(this).setTitle(tr("Stop meditation?")).setMessage(tr("Discourse progress will be saved.")).setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Stop"),(d,w)->control(PlaybackService.STOP)).show()),48);
         LinearLayout controlGroup=vertical();divider(controlGroup);add(controlGroup,controls,0);add(dock,controlGroup,0);
         startButton=button("Back to Today",true,()->navigate(TODAY));add(dock,startButton,0);root.addView(dock);
@@ -269,9 +302,9 @@ public final class MainActivity extends Activity {
             LinearLayout row=horizontal();row.setPadding(dp(12),dp(8),dp(12),dp(8));row.setMinimumHeight(dp(52));if(playing)row.setBackgroundColor(HIGHLIGHT);
             addIcon(row,playing?"playing":done?"completed":skip?"next":"circle",playing?ON_HIGHLIGHT:done?GREEN:MUTED,20);
             int track=playing?PlaybackService.visibleTrack:e.index;String trackName=e.silence?tr("Silence"):e.tracks.isEmpty()?tr("No audio selected"):e.tracks.get(Math.max(0,Math.min(track,e.tracks.size()-1))).name;
-            LinearLayout labels=vertical();String stageLabel=tr(e.stage);if(playing)stageLabel+=" · "+tr(PlaybackService.paused?"Paused":"Playing");else if(!outcome.isEmpty())stageLabel+=" · "+tr(outcome);
+            LinearLayout labels=vertical();String stageLabel=tr(e.stage);if(playing)stageLabel+=" · "+tr(PlaybackService.status);else if(!outcome.isEmpty())stageLabel+=" · "+tr(outcome);
             add(labels,bold((i+1)+". "+stageLabel,13,WHITE),0);add(labels,text(trackName+(e.resume&&e.position>0&&!playing?" · "+tr("Resume")+" "+Rotation.clock(e.position):""),12,e.resume&&e.position>0&&!playing?AMBER:MUTED),2);weight(row,labels,8);
-            String duration=e.budget>0?minutes(e.budget):playing&&PlaybackService.trackDuration>0?Rotation.clock(PlaybackService.trackDuration):e.selectedDuration>0?Rotation.clock(e.selectedDuration):tr("Full file");TextView dur=mono(duration,MUTED);dur.setGravity(Gravity.END);row.addView(dur);add(list,row,0);
+            String duration=e.budget>0?compactDuration(e.budget):playing&&PlaybackService.trackDuration>0?compactDuration(PlaybackService.trackDuration):e.selectedDuration>0?compactDuration(e.selectedDuration):tr("Full file");TextView dur=mono(duration,MUTED);dur.setGravity(Gravity.END);row.addView(dur);add(list,row,0);
             if(e.resume&&!e.silence&&track+1<e.tracks.size()&&e.budget>0&&((playing&&PlaybackService.trackDuration>0&&PlaybackService.duration-PlaybackService.elapsed>PlaybackService.trackDuration-PlaybackService.trackPosition)||(!playing&&e.selectedDuration>0&&e.budget>e.selectedDuration-e.position))){
                 TextView next=text(tr("Up next")+": "+e.tracks.get(track+1).name,12,MUTED);next.setPadding(dp(37),dp(0),dp(10),dp(8));add(list,next,0);
             }
@@ -280,14 +313,18 @@ public final class MainActivity extends Activity {
     }
     private void refreshPlayer(){
         boolean running=PlaybackService.active;
-        if(tab==TODAY){if(wasRunning!=running){render();return;}if(startButton!=null)startButton.setEnabled(!busy&&(running||planReady||tr("Continue setup").contentEquals(startButton.getText())));return;}
+        if(tab==TODAY){if(wasRunning!=running){render();return;}if(startButton!=null){startButton.setEnabled(!busy&&(running||planReady||tr("Continue setup").contentEquals(startButton.getText())));if(planReady&&!running&&!tr(busy?"Preparing…":"Start meditation").contentEquals(startButton.getContentDescription()==null?"":startButton.getContentDescription()))buttonIcon(startButton,busy?"Preparing…":"Start meditation",R.drawable.symbol_play_arrow,ON_PRIMARY);}return;}
         if(tab!=SESSION||playerBox==null)return;
         if(running)startingAt=0;
         if(!running&&startingAt>0&&SystemClock.elapsedRealtime()-startingAt<1500){nowTitle.setText(tr("Preparing…"));nowStatus.setText("");progress.setVisibility(View.GONE);timeRow.setVisibility(View.GONE);nowMeta.setVisibility(View.GONE);playerControls().setVisibility(View.GONE);startButton.setVisibility(View.VISIBLE);return;}
         nowTitle.setText(running?prettyTrackTitle(PlaybackService.title):tr(PlaybackService.status));
         String state=running?tr(PlaybackService.stage)+" · "+tr(PlaybackService.status):tr("Today's session");
-        if(running&&PlaybackService.timedStage&&PlaybackService.duration>0&&PlaybackService.trackDuration>0)state+=" · "+tr("Stage time")+" "+Rotation.clock(PlaybackService.elapsed)+"/"+Rotation.clock(PlaybackService.duration);
+
         if(!state.contentEquals(nowStatus.getText()))nowStatus.setText(state);
+        String actual=PlaybackService.status;
+        if(running&&("Playing".equals(actual)||"Silence".equals(actual)))statusPill(nowStatus,true);
+        else if(running&&PlaybackService.paused)statusPill(nowStatus,false);
+        else{nowStatus.setTextColor(MUTED);nowStatus.setBackground(bg(CARD,99));nowStatus.setPadding(dp(8),dp(4),dp(8),dp(4));}
         Plan q=PlaybackService.visiblePlan;
         if(running&&q!=null){LinkedHashSet<Integer> groups=new LinkedHashSet<>();int stageNumber=0;
             for(int i=0;i<q.entries.size();i++){groups.add(stageIndex(q.entries.get(i).stage));if(i==PlaybackService.visibleEntry)stageNumber=groups.size();}
@@ -298,7 +335,7 @@ public final class MainActivity extends Activity {
         String meta=PlaybackService.title;int entry=PlaybackService.visibleEntry,track=PlaybackService.visibleTrack;
         if(running&&q!=null&&entry>=0&&entry<q.entries.size()){
             Plan.Entry e=q.entries.get(entry);if(!e.silence&&e.tracks.size()>1&&track>=0)meta+=" · "+tr("Track")+" "+(track+1)+" "+tr("of")+" "+e.tracks.size();
-        }nowMeta.setText(meta);
+        }if(running&&PlaybackService.timedStage&&PlaybackService.duration>0&&PlaybackService.trackDuration>0)meta+="\n"+tr("Stage time")+" "+Rotation.clock(PlaybackService.elapsed)+"/"+Rotation.clock(PlaybackService.duration);nowMeta.setText(meta);
         long pos=PlaybackService.trackDuration>0?PlaybackService.trackPosition:PlaybackService.elapsed,max=PlaybackService.trackDuration>0?PlaybackService.trackDuration:PlaybackService.duration;
         if(!draggingSeek){nowTime.setText(Rotation.clock(pos));nowTotal.setText(max>0?Rotation.clock(max):"");progress.setEnabled(running&&PlaybackService.seekable);progress.setProgress(max>0?(int)Math.min(10000,pos*10000/max):0);}
         setIcon(pauseButton,PlaybackService.paused?"play":"pause",PlaybackService.paused?"Resume":"Pause");rewindButton.setEnabled(running&&PlaybackService.seekable);rewindButton.setAlpha(rewindButton.isEnabled()?1f:0.4f);
@@ -345,15 +382,15 @@ public final class MainActivity extends Activity {
     }
     private void preview(){
         if(previewBox==null)return;
-        final int rid=renderId,generation=++previewGeneration;previewBox.removeAllViews();planReady=false;JSONObject cfg=Store.obj((manual?manualConfig:config).toString());boolean m=manual;
+        final int rid=renderId,generation=++previewGeneration;previewBox.removeAllViews();planReady=false;previewPlan="";previewDate=Store.today();JSONObject cfg=Store.obj((manual?manualConfig:config).toString());boolean m=manual;
         add(previewBox,text("Preparing…",14,MUTED),12);if(startButton!=null)startButton.setEnabled(false);
         new Thread(()->{
             Plan plan=null;String error=null;
             try{plan=Plan.build(store,cfg,m);}catch(Exception e){error=e.getMessage();}
-            final Plan result=plan;final String message=error;
+            final Plan result=plan;final String message=error;final String resolved=plan==null?"":plan.json().toString();
             runOnUiThread(()->{
                 if(renderId!=rid||previewGeneration!=generation||previewBox==null||isFinishing()||isDestroyed())return;
-                previewBox.removeAllViews();planReady=result!=null;previewFailureStage=failureStage(message);
+                previewBox.removeAllViews();planReady=result!=null;previewPlan=resolved;previewFailureStage=failureStage(message);
                 if(startButton!=null){if(planReady){buttonIcon(startButton,"Start meditation",R.drawable.symbol_play_arrow,ON_PRIMARY);startButton.setEnabled(true);}startButton.setVisibility(planReady?View.VISIBLE:View.GONE);}
                 if(startDock!=null)startDock.setVisibility(planReady||manual?View.VISIBLE:View.GONE);
                 readiness.setText(tr("Ready"));statusPill(readiness,true);readiness.setVisibility(planReady?View.VISIBLE:View.GONE);
@@ -384,9 +421,8 @@ public final class MainActivity extends Activity {
                     }
                     else if(total>0&&!unknown){TextView duration=mono(compactDuration(total),MUTED);duration.setGravity(Gravity.END);LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(-2,-2);dl.leftMargin=dp(8);row.addView(duration,dl);}
                     tap(row,()->{
-                        if(!planReady&&!manual){editingManual=false;stageDetail=i;tab=LIBRARY;render();return;}
-                        if(!manual)manualConfig=Store.obj(config.toString());
-                        manual=true;saveManual();editingManual=true;stageDetail=i;tab=LIBRARY;render();
+                        if(!planReady&&!manual){discardDraft();stageDetail=i;tab=LIBRARY;render();return;}
+                        openTodayDraft(i);
                     },tr(stageTitle(i))+" · "+detail);
                     if(list.getChildCount()>0)divider(list);
                     add(list,row,0);
@@ -396,30 +432,37 @@ public final class MainActivity extends Activity {
         },"playlist-preview").start();
     }
     private void startMeditation(){
-        if(busy||PlaybackService.active)return;busy=true;refreshPlayer();
+        if(busy||PlaybackService.active)return;
+        if(expireManual()){render();return;}
+        if(!planReady||previewPlan.isEmpty()||!Store.today().equals(previewDate)){render();return;}
+        final String approved=previewPlan;final String date=previewDate;final int rid=renderId;
+        busy=true;refreshPlayer();
         JSONObject cfg=Store.obj((manual?manualConfig:config).toString());boolean m=manual;
         new Thread(()->{
             try{
                 Plan p=Plan.build(store,cfg,m);String payload=p.json().toString();
                 runOnUiThread(()->{
                     busy=false;if(isFinishing()||isDestroyed())return;
-                    if(PlaybackService.active)return;
+                    if(PlaybackService.active||rid!=renderId||tab!=TODAY){refreshPlayer();return;}
+                    if(expireManual()||!date.equals(Store.today())||!approved.equals(payload)){
+                        render();alert("Session changed","Review today's updated playlist, then start again.");return;
+                    }
                     if(!store.prefs.edit().putString("pendingPlan",payload).commit()){alert("Storage error","Could not prepare session.");return;}
                     if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},21);
                     try{startingAt=SystemClock.elapsedRealtime();startForegroundService(new Intent(this,PlaybackService.class).setAction(PlaybackService.START));tab=SESSION;render();}
                     catch(Exception e){store.log("ERROR","Service start failed: "+e.getClass().getSimpleName());alert("Playback could not start","Open the app and try again.");}
                     refreshPlayer();
                 });
-            }catch(Exception e){runOnUiThread(()->{busy=false;refreshPlayer();alert("Check your playlist",e.getMessage());});}
+            }catch(Exception e){runOnUiThread(()->{busy=false;if(rid!=renderId||isDestroyed()||isFinishing()){refreshPlayer();return;}render();alert("Check your playlist",e.getMessage());});}
         },"playlist-start").start();
     }
     private void control(String action){try{startService(new Intent(this,PlaybackService.class).setAction(action));}catch(Exception e){store.log("ERROR","Playback command failed: "+e.getClass().getSimpleName());}}
-    private JSONObject editConfig(){return editingManual?manualConfig:config;}
+    private JSONObject editConfig(){return editingManual&&manualDraft!=null?manualDraft:config;}
     private void saveManual(){
         String day=new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date());
         store.prefs.edit().putString("manualConfig",manualConfig.toString()).putBoolean("manual",manual).putString("manualDate",day).apply();
     }
-    private void saveEdit(){if(editingManual){manual=true;saveManual();}else store.save(config);}
+    private void saveEdit(){if(!editingManual)store.save(config);}
     private boolean hasSource(JSONObject r){return r!=null&&(r.optBoolean("silence")||!r.optString("folder").isEmpty()||!r.optString("file").isEmpty());}
     private String sourceName(JSONObject row){
         if(row==null)return tr("No audio selected");
@@ -486,65 +529,121 @@ public final class MainActivity extends Activity {
             if(!any)Store.put(close,"enabled",false);
         }else if(store.rows(config,3).length()==0)Store.put(close,"enabled",false);
         JSONArray gather=store.rows(config,0);if(gather.length()==0||!hasSource(gather.optJSONObject(0)))Store.put(store.stage(config,0),"enabled",false);
-        store.save(config);wizardStep=-1;store.prefs.edit().putBoolean("guidedSetupComplete",true).putBoolean("setupSeen",true).remove("wizardStep").apply();stageDetail=-1;editingManual=false;manual=false;saveManual();tab=0;render();
+        store.save(config);wizardStep=-1;store.prefs.edit().putBoolean("guidedSetupComplete",true).putBoolean("setupSeen",true).remove("wizardStep").apply();stageDetail=-1;discardDraft();tab=TODAY;render();
     }
     private void wizard(){
+        wizardFolderReady=wizardStep==0||wizardStep==4;wizardNext=null;
         LinearLayout top=horizontal();if(wizardStep==0)addIcon(top,"meditation",GOLD,24);else top.addView(portrait(wizardStep%PORTRAITS.length),new LinearLayout.LayoutParams(dp(36),dp(36)));
         TextView step=bold(wizardStep==0?"White Robe":tr("Step")+" "+wizardStep+" "+tr("of")+" 4",14,WHITE);weight(top,step,8);
         Button skip=textButton("Skip setup",this::finishWizard);top.addView(skip);add(body,top,0);
         if(wizardStep==0){
             wizardPhoto(0);
             TextView title=heading("Evening meditation, held in stillness",28);title.setGravity(Gravity.CENTER);add(body,title,16);
-            TextView desc=text("Choose the language for your app.",15,MUTED);desc.setGravity(Gravity.CENTER);add(body,desc,8);
+            TextView desc=text("Facilitate the evening White Robe meditation at your center or at home.",15,MUTED);desc.setGravity(Gravity.CENTER);add(body,desc,8);
             add(body,text("App language",13,WHITE),22);LinearLayout c=card(body);c.setPadding(dp(6),dp(0),dp(6),dp(0));add(c,languageDropdown(),0);add(body,textButton("More languages",()->alert("More languages","More translations will be added in future updates.")),8);
         }else{
             int stage=wizardStep-1;
             String[] explain={"Optional music for people arriving before the meditation.","Choose a folder of complete 20–30 minute celebration and silence recordings. Auto mode plays the next recording each day.","Choose a discourse series. The app remembers where you stop each day.","Choose one or more closing audio folders. You can change the rotation later."};
             
-            add(body,bold(stage==0?"Optional · 10–15 min":stage==1?"20–30 min":stage==2?"50–60 min daily":"One closing activity per session.",13,AMBER),Math.max(20,Math.min(128,(getResources().getConfiguration().screenHeightDp-520)/2)));
+            TextView badge=bold(stage==0?"Optional stage · 10–15 min":stage==1?"Required stage · 20–30 min":stage==2?"Required stage · 50–60 min daily":"Optional · One closing activity per session.",13,stage==0?MUTED:stage==3?ON_HIGHLIGHT:AMBER);
+            badge.setBackground(bg(stage==0?CARD:stage==3?HIGHLIGHT:WARNING,99));badge.setPadding(dp(8),dp(4),dp(8),dp(4));LinearLayout.LayoutParams badgeLayout=new LinearLayout.LayoutParams(-2,-2);badgeLayout.topMargin=dp(Math.max(24,Math.min(160,(getResources().getConfiguration().screenHeightDp-470)/2)));body.addView(badge,badgeLayout);
             add(body,heading(stageTitle(stage),24),6);add(body,text(explain[stage],15,MUTED),8);
             if(stage==3){
-                for(int k=0;k<3;k++){final int category=k;JSONObject row=config.optJSONArray("closing").optJSONObject(k);
-                    item(body,"music",tr("Day")+" "+(k+1)+" · "+tr(Store.CLOSE[k]),sourceName(row),()->pick(3,category,true,FOLDER));}
+                if(!"Rotate".equals(config.optString("closingMode","Rotate"))){
+                    add(body,text("Your custom closing playlist is active. Keep it, or switch to daily rotation.",14,MUTED),12);
+                    add(body,button("Switch to daily rotation",false,()->{Store.put(config,"closingMode","Rotate");store.save(config);render();}),10);
+                }else for(int k=0;k<3;k++){final int category=k;JSONObject row=config.optJSONArray("closing").optJSONObject(k);
+                    item(body,"music",tr(Store.CLOSE[k]),sourceName(row),()->pick(3,category,true,FOLDER));}
             }else{
                 JSONArray rows=store.rows(config,stage);
                 if(rows.length()==0){rows.put(Store.row(stage==2,stage==0?10:stage==2?50:0));store.save(config);}
                 JSONObject row=rows.optJSONObject(0);
                 Button choose=secondaryButton(stage==2?"Choose discourse folder":"Choose music folder",()->pick(stage,0,false,FOLDER));buttonIcon(choose,stage==2?"Choose discourse folder":"Choose music folder",R.drawable.symbol_folder_open,ON_SECONDARY);add(body,choose,16);
-                LinearLayout c=card(body);add(c,text("Selected folder",12,MUTED),0);add(c,text(row.optString("folderName").isEmpty()?sourceName(row):row.optString("folderName"),16,WHITE),4);
-                TextView count=text(stage==1?"Auto-cycles daily":durationLabel(row),12,MUTED);add(c,count,4);
-                String uri=row.optString("folder");if(!uri.isEmpty()){
-                    final int rid=renderId;new Thread(()->{try{int n=store.tracks(uri).size();runOnUiThread(()->{if(renderId==rid&&!isDestroyed())count.setText(n+" "+tr("Recordings")+(stage==1?" · "+tr("Auto-cycles daily"):" · "+durationLabel(row)));});}catch(Exception ignored){}},"folder-summary").start();
-                }
+                LinearLayout c=card(body),statusRow=horizontal(),sourceLabels=vertical();
+                add(sourceLabels,text(row.optBoolean("silence")||!row.optString("file").isEmpty()?"Selected audio":"Selected folder",12,MUTED),0);add(sourceLabels,text(sourceName(row),16,WHITE),4);
+                TextView count=text(stage==1?"Auto-cycles daily":durationLabel(row),12,MUTED);add(sourceLabels,count,4);weight(statusRow,sourceLabels,0);
+                LineIcon folderStatus=icon("circle",MUTED);statusRow.addView(folderStatus,new LinearLayout.LayoutParams(dp(24),dp(24)));add(c,statusRow,0);
+                if(hasSource(row)){
+                    wizardFolderReady=false;count.setText(tr("Checking folder…"));
+                    final int rid=renderId;JSONObject effective=Store.obj(row.toString());
+                    new Thread(()->{
+                        int n=0;String error=null;
+                        try{
+                            if(effective.optBoolean("silence")){if(effective.optInt("minutes")<1)error="Invalid duration";else n=1;}
+                            else if(!effective.optString("file").isEmpty()){
+                                try(android.os.ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(Uri.parse(effective.optString("file")),"r")){
+                                    if(fd==null)throw new IOException("Audio unavailable");n=1;
+                                }
+                            }else {n=store.tracks(effective.optString("folder")).size();if(n==0)error="No audio files found. Choose another folder.";}
+                        }catch(Exception e){error="Audio unreadable. Choose it again.";}
+                        final int total=n;final String problem=error;
+                        runOnUiThread(()->{if(renderId==rid&&!isDestroyed()){
+                            wizardFolderReady=problem==null;
+                            count.setText(problem==null?total+" "+tr("Recordings")+(stage==1?" · "+tr("Auto-cycles daily"):" · "+durationLabel(row)):tr(problem));
+                            count.setTextColor(problem==null?MUTED:ERROR);folderStatus.setName(problem==null?"completed":"warning");
+                            if(wizardNext!=null){wizardNext.setEnabled(wizardFolderReady);wizardNext.setAlpha(wizardFolderReady?1f:.45f);}
+                        }});
+                    },"folder-summary").start();
+                }else if(stage==0){
+                    wizardFolderReady=!store.stage(config,0).optBoolean("enabled");
+                }else{wizardFolderReady=false;count.setText(tr("Choose a folder to continue."));folderStatus.setName("warning");}
                 if(stage==0)add(body,textButton("Leave gathering music off for now",()->{Store.put(store.stage(config,0),"enabled",false);store.save(config);wizardGo(2);}),8);
-                if(stage==2){add(body,button(tr("Playback duration")+": "+durationLabel(row),false,()->changeDuration(row)),10);add(body,textButton("Browse discourses on OshoWorld",()->open("https://oshoworld.com/")),8);}
+                if(stage==2){add(body,textButton("Discourse options",()->new AlertDialog.Builder(this).setTitle(tr("Discourse options"))
+                    .setItems(new String[]{tr("Playback duration")+": "+durationLabel(row),tr("Browse discourses on OshoWorld")},(d,w)->{if(w==0)changeDuration(row);else open("https://oshoworld.com/");}).setNegativeButton(tr("Cancel"),null).show()),8);}
             }
         }
         LinearLayout bottom=vertical();bottom.setPadding(dp(20),dp(6),dp(20),dp(12));LinearLayout buttons=horizontal();
         if(wizardStep>0)weight(buttons,button("Back",false,()->wizardGo(wizardStep-1)),0);
-        weight(buttons,button(wizardStep==0?"Begin setup":wizardStep==4?"Finish setup":"Next",true,()->{if(wizardStep==4)finishWizard();else wizardGo(wizardStep+1);}),wizardStep==0?0:8);
-        add(bottom,buttons,0);root.addView(bottom);
+        wizardNext=button(wizardStep==0?"Begin setup":wizardStep==4?"Finish setup":"Next",true,()->{
+            if(!wizardFolderReady)return;
+            if(wizardStep==4)finishWizard();else wizardGo(wizardStep+1);
+        });
+        wizardNext.setEnabled(wizardFolderReady);wizardNext.setAlpha(wizardFolderReady?1f:.45f);weight(buttons,wizardNext,wizardStep==0?0:8);
+        if(wizardStep==0)buttonIcon(wizardNext,"Begin setup",R.drawable.symbol_arrow_forward,ON_PRIMARY);
+        add(bottom,buttons,0);if(wizardStep==0){TextView offline=text("Local audio only · Works offline",12,MUTED);offline.setGravity(Gravity.CENTER);add(bottom,offline,8);}root.addView(bottom);
     }
     private void library(){
         JSONObject cfg=editConfig();
         if(stageDetail>=0){stageEditor(cfg,stageDetail);return;}
         if(editingManual)pageHeader("Customize today");else{LinearLayout header=horizontal();weight(header,heading("Evening stages",24),0);header.addView(portrait(2),new LinearLayout.LayoutParams(dp(36),dp(36)));add(body,header,16);}
-        add(body,text(editingManual?"Changes apply to today's session only.":"Choose a section to change its audio.",14,MUTED),7);
+        if(editingManual){LinearLayout notice=horizontal();notice.setPadding(dp(12),dp(12),dp(12),dp(12));notice.setBackground(bg(WARNING,12));addIcon(notice,"circle",AMBER,24);weight(notice,text("Changes apply to today's session only. Auto mode stays unchanged for tomorrow.",14,AMBER),8);add(body,notice,12);}
+        else add(body,text("Choose a section to change its audio.",14,MUTED),7);
         LinearLayout stages=grouped(body,16);
+        final int summaryRender=renderId;final boolean summaryManual=editingManual;
+        final JSONObject summaryConfig=Store.obj(cfg.toString());final TextView[] summaries=new TextView[4];
         for(int n=0;n<4;n++){
             final int i=n;JSONObject stage=store.stage(cfg,i);
             LinearLayout row=horizontal();row.setPadding(dp(16),dp(12),dp(16),dp(12));row.setMinimumHeight(dp(74));
-            LinearLayout labels=vertical();labelText(labels,(i+1)+". "+tr(stageTitle(i)),stageSummary(cfg,i));
+            LinearLayout labels=vertical();add(labels,bold((i+1)+". "+tr(stageTitle(i)),16,WHITE),0);
+            summaries[i]=text(stageSummary(cfg,i),12,MUTED);add(labels,summaries[i],4);
             labels.setPadding(0,dp(4),dp(8),dp(4));tap(labels,()->{stageDetail=i;render();},tr(stageTitle(i)));weight(row,labels,0);
             row.addView(stageSwitch(stage,stageTitle(i)),new LinearLayout.LayoutParams(dp(48),dp(48)));if(n>0)divider(stages);add(stages,row,0);
         }
-        if(editingManual)add(body,textButton("Reset to Auto mode",()->{manual=false;manualConfig=Store.obj(config.toString());saveManual();navigate(TODAY);}),12);
-        if(!editingManual){
-            add(body,textButton("Browse discourses on OshoWorld",()->open("https://oshoworld.com/")),16);
-            add(body,text("For authorized downloads, use the website and select the saved files here.",12,MUTED),5);
-            add(body,text("Playlists are stored on this device.",12,MUTED),12);
+        new Thread(()->{
+            for(int i=0;i<4;i++){
+                if(!store.stage(summaryConfig,i).optBoolean("enabled"))continue;
+                final int stage=i;String detail;
+                try{
+                    JSONObject single=Store.obj(summaryConfig.toString());
+                    for(int j=0;j<4;j++)if(j!=i)Store.put(store.stage(single,j),"enabled",false);
+                    Plan plan=Plan.build(store,single,summaryManual);Plan.Entry e=plan.entries.get(0);
+                    detail=(e.resume&&e.position>0?tr("Resume")+" "+Rotation.clock(e.position)+" · ":tr("Next")+": ")+e.title();
+                    if(i==3&&e.stage.startsWith("Closing · "))detail=tr(e.stage)+" · "+detail;
+                    if(e.tracks.size()>1)detail+=" · "+e.tracks.size()+" "+tr("Recordings");
+                    if(plan.entries.size()>1)detail+="  +"+(plan.entries.size()-1);
+                }catch(Exception ex){detail=tr("Check audio source");}
+                final String value=detail;runOnUiThread(()->{if(renderId==summaryRender&&!isDestroyed())summaries[stage].setText(value);});
+            }
+        },"library-summary").start();
+        if(editingManual&&store.stage(cfg,3).optBoolean("enabled")&&"Rotate".equals(cfg.optString("closingMode"))){
+            int override=cfg.optInt("closingOverride",-1);
+            settingsRow(grouped(body,12),"Today's closing",override>=0&&override<Store.CLOSE.length?tr(Store.CLOSE[override]):tr("Follow daily rotation"),()->chooseClosingToday(cfg));
         }
-        if(editingManual)add(body,button("Save today's plan",true,()->{saveEdit();editingManual=false;stageDetail=-1;tab=0;render();}),18);
+        if(editingManual){
+            add(body,button("Apply for today",true,this::applyTodayDraft),18);
+            if(manual)add(body,textButton("Reset to Auto mode",()->{manual=false;manualConfig=Store.obj(config.toString());saveManual();navigate(TODAY);}),4);
+            add(body,textButton("Cancel",()->navigate(TODAY)),4);
+        }
     }
     private void stageEditor(JSONObject cfg,int stageIndex){
         JSONObject stage=store.stage(cfg,stageIndex);
@@ -563,13 +662,12 @@ public final class MainActivity extends Activity {
                 if(sequence.isEmpty())add(cycle,text("Add audio folders below to begin.",13,GOLD),8);
                 for(int j=0;j<sequence.size();j++){
                     int category=sequence.get(j);LinearLayout day=horizontal();day.setPadding(dp(9),dp(4),dp(9),dp(4));
-                    day.setBackground(bg(j==next?HIGHLIGHT:SURFACE_LOW,8));weight(day,text(tr("Day")+" "+(j+1)+"  ·  "+tr(Store.CLOSE[category]),14,WHITE),0);
-                    if(j==next&&(!editingManual||cfg.optInt("closingOverride",-1)<0))addIcon(day,"check",GREEN,18);add(cycle,day,4);
+                    weight(day,text(tr("Day")+" "+(j+1)+"  ·  "+tr(Store.CLOSE[category]),14,WHITE),0);
+                    int override=editingManual?cfg.optInt("closingOverride",-1):-1;boolean selected=override>=0?category==override:j==next;
+                    day.setBackground(bg(selected?HIGHLIGHT:SURFACE_LOW,8));if(selected)addIcon(day,"check",GREEN,18);add(cycle,day,4);
                 }
-                if(editingManual){
-                    int override=cfg.optInt("closingOverride",-1);
-                    item(body,"lotus","Today's closing",override>=0&&override<3?tr(Store.CLOSE[override]):tr("Follow daily rotation"),()->chooseClosingToday(cfg));
-                }
+                int override=editingManual?cfg.optInt("closingOverride",-1):manual?manualConfig.optInt("closingOverride",-1):-1;
+                item(body,"lotus","Today's closing",override>=0&&override<3?tr(Store.CLOSE[override]):tr("Follow daily rotation"),()->{if(!editingManual){openTodayDraft(-1);chooseClosingToday(manualDraft);}else chooseClosingToday(cfg);});
                 add(body,heading("Closing audio folders",19),16);
                 LinearLayout closingRows=grouped(body,8);
                 for(int i=0;i<3;i++)rowCard(closingRows,stageIndex,i,true,cfg.optJSONArray("closing").optJSONObject(i),Store.CLOSE[i]);
@@ -589,12 +687,14 @@ public final class MainActivity extends Activity {
         LinearLayout addSources=horizontal();
         Button folder=secondaryButton("Add folder",()->pickNewSource(stageIndex,FOLDER));buttonIcon(folder,"Add folder",R.drawable.symbol_folder_open,ON_SECONDARY);folder.setTextSize(13);
         Button file=button("Add file",false,()->pickNewSource(stageIndex,FILE));file.setTextSize(13);weight(addSources,folder,0);weight(addSources,file,8);add(body,addSources,16);
-        LinearLayout sourceHeader=horizontal();weight(sourceHeader,bold("Audio sources",13,MUTED),0);Button another=textButton("Add another audio",()->{
-            Store.put(stage,"multiple",true);rows.put(Store.row(stageIndex==2,stageIndex==2?50:0));saveEdit();render();
-        });another.setTextSize(13);sourceHeader.addView(another);add(body,sourceHeader,16);
+        LinearLayout sourceHeader=horizontal();weight(sourceHeader,bold("Audio sources",13,MUTED),0);Button another=textButton("Add another audio",()->new AlertDialog.Builder(this).setTitle(tr("Choose audio"))
+            .setItems(new String[]{tr("Choose a folder"),tr("Choose a single file"),tr("Add silence")},(d,w)->{
+                if(w==0)pickNewSource(stageIndex,FOLDER);else if(w==1)pickNewSource(stageIndex,FILE);else addSilenceSource(stageIndex);
+            }).setNegativeButton(tr("Cancel"),null).show());another.setTextSize(13);sourceHeader.addView(another);add(body,sourceHeader,16);
         LinearLayout sourceRows=grouped(body,4);
         for(int j=0;j<count;j++)rowCard(sourceRows,stageIndex,j,false,rows.optJSONObject(j),count==1?tr("Audio"):tr("Audio")+" "+(j+1));
         if(rows.length()>1&&!stage.optBoolean("multiple"))add(body,button("Enable saved audio entries",false,()->{Store.put(stage,"multiple",true);saveEdit();render();}),8);
+        if(stageIndex==2)add(body,textButton("Browse discourses on OshoWorld",()->open("https://oshoworld.com/")),12);
         add(body,button("Done",true,()->{stageDetail=-1;render();}),16);
     }
     private void chooseClosingToday(JSONObject cfg){
@@ -628,11 +728,13 @@ public final class MainActivity extends Activity {
     private void rowCard(LinearLayout parent,int stage,int index,boolean closing,JSONObject r,String label){
         if(parent.getChildCount()>0)divider(parent);LinearLayout c=vertical();c.setPadding(dp(12),dp(8),dp(12),dp(8));add(parent,c,0);
         LinearLayout head=horizontal();addIcon(head,r.optBoolean("silence")?"circle":r.optString("file").isEmpty()?"folder":"music",GOLD,24);
-        LinearLayout labels=vertical();add(labels,text(label,12,MUTED),0);add(labels,bold(sourceName(r),15,WHITE),2);
+        LinearLayout labels=vertical();add(labels,text(label,12,MUTED),0);add(labels,bold(hasSource(r)?sourceName(r):tr("Select audio"),15,WHITE),2);
         if(hasSource(r))add(labels,text(durationLabel(r)+(r.optBoolean("resume")?" · "+tr("Resume saved position"):""),12,MUTED),2);
-        tap(labels,()->chooseSource(stage,index,closing,r),tr("Change audio")+" · "+sourceName(r));weight(head,labels,8);
-        putIconButton(head,iconButton("more","Playback options",false,()->audioOptions(stage,index,closing,r)),4);add(c,head,0);
-        LinearLayout actions=horizontal();Button source=hasSource(r)?textButton("Change audio",()->chooseSource(stage,index,closing,r)):secondaryButton("Select audio",()->chooseSource(stage,index,closing,r));source.setTextSize(13);weight(actions,source,0);
+        labels.setMinimumHeight(dp(48));tap(labels,()->{if(hasSource(r))audioOptions(stage,index,closing,r);else chooseSource(stage,index,closing,r);},tr("Playback options")+" · "+sourceName(r));weight(head,labels,8);
+        boolean many=!closing&&store.rows(editConfig(),stage).length()>1&&store.stage(editConfig(),stage).optBoolean("multiple");
+        boolean separate=many&&(getResources().getConfiguration().screenWidthDp<380||getResources().getConfiguration().fontScale>1.15f);
+        LinearLayout actions=separate?horizontal():head;
+        if(separate){actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);}
         if(!closing){
             JSONArray rows=store.rows(editConfig(),stage);
             FrameLayout up=iconButton("up","Move up",false,()->{swap(rows,index,index-1);saveEdit();render();});
@@ -641,7 +743,7 @@ public final class MainActivity extends Activity {
             if(rows.length()>1&&store.stage(editConfig(),stage).optBoolean("multiple")){putIconButton(actions,up,4);putIconButton(actions,down,4);}
             if(rows.length()>1||hasSource(r))putIconButton(actions,iconButton("trash","Remove",false,()->removeAudio(stage,index,rows)),4);
         }else if(hasSource(r))putIconButton(actions,iconButton("trash","Remove",false,()->removeClosingAudio(index)),4);
-        add(c,actions,0);
+        add(c,head,0);if(separate)add(c,actions,0);
     }
     private void removeClosingAudio(int index){
         new AlertDialog.Builder(this).setTitle(tr("Remove audio from playlist?")).setMessage(tr("The original audio file or folder will not be deleted."))
@@ -667,7 +769,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(tr("Choose audio")).setItems(displayed,(d,w)->{
             if(w==0)pick(stage,index,closing,FOLDER);
             else if(w==1)pick(stage,index,closing,FILE);
-            else if(w==2){boolean newCategory=closing&&!hasSource(r);Store.put(r,"silence",true);if(r.optInt("minutes")==0)Store.put(r,"minutes",10);if(newCategory)addClosingCategory(editConfig(),index);saveEdit();render();}
+            else if(w==2){boolean newCategory=closing&&!hasSource(r);Store.put(r,"silence",true);if(r.optInt("minutes")==0)Store.put(r,"minutes",10);if(newCategory)addClosingCategory(editConfig(),index);Store.put(store.stage(editConfig(),stage),"enabled",true);saveEdit();render();}
             else {Store.put(r,"file","");Store.put(r,"fileName","");Store.put(r,"custom",false);Store.put(r,"silence",false);saveEdit();render();}
         }).setNegativeButton(tr("Cancel"),null).show();
     }
@@ -683,21 +785,35 @@ public final class MainActivity extends Activity {
     }
     private void audioOptions(int stage,int index,boolean closing,JSONObject r){
         ArrayList<String> labels=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
+        labels.add("Change audio");actions.add(()->chooseSource(stage,index,closing,r));
         labels.add("Change duration");actions.add(()->changeDuration(r));
         if(!r.optBoolean("silence")){
             labels.add(r.optBoolean("resume")?"Start from beginning":"Resume saved position");actions.add(()->{Store.put(r,"resume",!r.optBoolean("resume"));saveEdit();render();});
-            if(r.optBoolean("resume")){labels.add("Reset saved progress");actions.add(()->new AlertDialog.Builder(this).setTitle(tr("Reset discourse progress?")).setMessage(tr("The next play starts from the first file.")).setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Reset"),(d,w)->{store.checkpoint(Store.key(r),"",0);toast("Progress reset");}).show());}
+            if(r.optBoolean("resume")&&!editingManual){labels.add("Reset saved progress");actions.add(()->new AlertDialog.Builder(this).setTitle(tr("Reset discourse progress?")).setMessage(tr("The next play starts from the first file.")).setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Reset"),(d,w)->{store.checkpoint(Store.key(r),"",0);toast("Progress reset");}).show());}
         }
         new AlertDialog.Builder(this).setTitle(tr("Playback options")).setItems(labels.stream().map(this::tr).toArray(String[]::new),(d,w)->actions.get(w).run()).setNegativeButton(tr("Cancel"),null).show();
     }
     private void swap(JSONArray a,int i,int j){if(i<0||j<0||i>=a.length()||j>=a.length())return;try{Object old=a.get(i);a.put(i,a.get(j));a.put(j,old);}catch(JSONException e){throw new IllegalStateException(e);}}
+    private void addSilenceSource(int stage){
+        editText("Playback duration","Silence requires at least 1 minute.","10",true,value->{
+            try{
+                int n=Integer.parseInt(value.trim());if(n<1||n>600)throw new IllegalArgumentException();
+                JSONObject cfg=editConfig();JSONArray rows=store.rows(cfg,stage);JSONObject r=null;
+                int count=store.stage(cfg,stage).optBoolean("multiple")?rows.length():Math.min(1,rows.length());
+                for(int j=0;j<count;j++)if(!hasSource(rows.optJSONObject(j))){r=rows.optJSONObject(j);break;}
+                if(r==null){r=Store.row(false,n);rows.put(r);Store.put(store.stage(cfg,stage),"multiple",rows.length()>1);}
+                Store.put(r,"silence",true);Store.put(r,"minutes",n);Store.put(r,"resume",false);
+                Store.put(store.stage(cfg,stage),"enabled",true);saveEdit();render();
+            }catch(Exception e){alert("Invalid duration","Enter 1–600 minutes.");}
+        });
+    }
     private void pickNewSource(int stage,int request){
         JSONObject cfg=editConfig();JSONArray rows=store.rows(cfg,stage);int count=store.stage(cfg,stage).optBoolean("multiple")?rows.length():Math.min(1,rows.length());
         for(int i=0;i<count;i++)if(!hasSource(rows.optJSONObject(i))){pick(stage,i,false,request);return;}
         pick(stage,rows.length(),false,request);
     }
     private void pick(int stage,int index,boolean closing,int request){
-        pickStage=stage;pickIndex=index;pickClosing=closing;
+        pickStage=stage;pickIndex=index;pickClosing=closing;pickManual=editingManual;
         Intent i;
         if(request==FOLDER)i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         else i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE);
@@ -714,6 +830,7 @@ public final class MainActivity extends Activity {
             getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
             if(request==PORTRAIT){store.prefs.edit().putString("portrait",uri.toString()).apply();render();return;}
             if(request!=FILE&&request!=FOLDER)return;
+            if(pickManual&&(!editingManual||!Store.today().equals(draftDate))){discardDraft();navigate(TODAY);return;}
             JSONObject cfg=editConfig();JSONArray rows=pickClosing?cfg.optJSONArray("closing"):store.rows(cfg,pickStage);
             JSONObject r=rows.optJSONObject(pickIndex);boolean append=!pickClosing&&r==null&&pickIndex==rows.length();
             if(append)r=Store.row(pickStage==2,pickStage==0?10:pickStage==2?50:0);
@@ -726,8 +843,7 @@ public final class MainActivity extends Activity {
             if(append){rows.put(r);Store.put(store.stage(cfg,pickStage),"multiple",rows.length()>1);}
             Store.put(r,"silence",false);Store.put(store.stage(cfg,pickStage),"enabled",true);
             if(editingManual)Store.put(r,"custom",true);
-            if(wizardStep==4&&pickClosing){ArrayList<String> selected=new ArrayList<>();for(int i=0;i<3;i++)if(hasSource(cfg.optJSONArray("closing").optJSONObject(i)))selected.add(Store.CLOSE[i]);if(!selected.isEmpty()){Store.put(cfg,"closingMode","Rotate");Store.put(cfg,"rotation",String.join(",",selected));}}
-            else if(pickClosing&&!hadSource){addClosingCategory(cfg,pickIndex);}
+            if(pickClosing&&!hadSource){addClosingCategory(cfg,pickIndex);}
             saveEdit();store.log("INFO","Audio source selected");render();
         }catch(Exception e){store.log("ERROR","Document operation failed: "+e.getClass().getSimpleName());alert("Could not access document","Choose a local file or folder with persistent read permission.");}
     }
@@ -750,27 +866,39 @@ public final class MainActivity extends Activity {
     }
     private void settings(){
         pageHeader("History & Settings");
-        add(body,bold("Recent sessions",13,MUTED),16);
-        LinearLayout historyGroup=grouped(body,8);
-        JSONArray logs=Store.arr(store.prefs.getString("history","[]"));
-        JSONObject latest=logs.optJSONObject(logs.length()-1);
-        String recent=latest==null?tr("No meditation history yet."):time(latest.optLong("time"))+" · "+tr(latest.optString("result"));
-        settingsRow(historyGroup,"Meditation history",recent,()->navigate(HISTORY));
+        add(body,bold("Saved progress",13,MUTED),16);
+        LinearLayout saved=card(body);TextView savedTitle=bold("Discourse & jokes",16,WHITE);add(saved,savedTitle,0);
+        TextView savedDetail=text("No saved discourse position yet.",14,AMBER);add(saved,savedDetail,4);
+        final int rid=renderId;final JSONObject cfg=Store.obj(config.toString());new Thread(()->{
+            JSONArray rows=store.rows(cfg,2);String title=null,detail=null;
+            for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(!row.optBoolean("resume"))continue;
+                JSONObject cursor=store.cursor(Store.key(row));String file=cursor.optString("file");if(file.isEmpty())continue;
+                String name=store.label(Uri.parse(file));long length=store.durationMs(new Store.Track(file,name));
+                title=name;detail=tr("Resume")+" "+Rotation.clock(cursor.optLong("offset"))+(length>0?" / "+Rotation.clock(length):"");break;
+            }final String name=title,value=detail;
+            if(name!=null)runOnUiThread(()->{if(renderId==rid&&!isDestroyed()){savedTitle.setText(name);savedDetail.setText(value);}});
+        },"saved-progress").start();
+        add(body,bold("Recent playback",13,MUTED),16);
+        LinearLayout historyGroup=grouped(body,8);JSONArray logs=Store.arr(store.prefs.getString("history","[]"));
+        for(int i=logs.length()-1;i>=Math.max(0,logs.length()-2);i--){JSONObject event=logs.optJSONObject(i);if(event==null)continue;
+            settingsRow(historyGroup,event.optString("file"),time(event.optLong("time"))+" · "+tr(event.optString("result"))+" · "+Rotation.clock(Math.max(0,event.optLong("to")-event.optLong("from"))),()->navigate(HISTORY));
+        }
+        settingsRow(historyGroup,"Meditation history",logs.length()==0?tr("No meditation history yet."):"",()->navigate(HISTORY));
         add(body,bold("Settings",13,MUTED),20);
         LinearLayout appearanceCard=grouped(body,8);LinearLayout appearanceContent=vertical();appearanceContent.setPadding(dp(16),dp(12),dp(16),dp(12));add(appearanceCard,appearanceContent,0);
         add(appearanceContent,bold("Appearance",16,WHITE),0);
         LinearLayout choices=horizontal();choices.setBackground(bg(CARD,12));choices.setPadding(dp(4),dp(4),dp(4),dp(4));
-        for(int i=0;i<Appearance.MODES.length;i++){final int index=i;Button b=button(Appearance.LABELS[i],false,()->selectAppearance(Appearance.MODES[index]));b.setTextSize(13);b.setBackground(ripple(bg(Appearance.index(appearance)==i?SELECTED:Color.TRANSPARENT,8),8));b.setSelected(Appearance.index(appearance)==i);weight(choices,b,0);}add(appearanceContent,choices,8);
+        for(int i=0;i<Appearance.MODES.length;i++){final int index=i;Button b=button(i==2?"System":Appearance.LABELS[i],false,()->selectAppearance(Appearance.MODES[index]));b.setTextSize(13);b.setBackground(ripple(bg(Appearance.index(appearance)==i?SELECTED:Color.TRANSPARENT,8),8));b.setSelected(Appearance.index(appearance)==i);weight(choices,b,0);}add(appearanceContent,choices,8);
         settingsRow(appearanceCard,"Language",UiText.LANGUAGE_NAMES[UiText.languageIndex(language)],this::selectLanguage);
         String version="";try{version=tr("Version")+" "+getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
         settingsRow(appearanceCard,"Check for updates",version,()->updater.check(false));
-        settingsRow(appearanceCard,"Troubleshooting","View / export logs",this::diagnostics);
-        settingsRow(appearanceCard,"Run setup again","",()->{editingManual=false;stageDetail=-1;wizardGo(0);});
+        settingsRow(appearanceCard,"Run setup again","",()->{discardDraft();stageDetail=-1;wizardGo(0);});
         add(body,bold("Meditation",13,MUTED),20);LinearLayout session=grouped(body,8);
         settingsRow(session,"Celebration time",sessionTime(config),()->{
             String[] p=config.optString("startTime","18:40").split(":");
             new TimePickerDialog(this,(v,h,m)->{Store.put(config,"startTime",String.format(Locale.ROOT,"%02d:%02d",h,m));store.save(config);render();},Integer.parseInt(p[0]),Integer.parseInt(p[1]),true).show();
         });
+        TextView reference=text("Celebration time is a reference. Start meditation manually.",12,MUTED);reference.setPadding(dp(16),0,dp(16),dp(10));add(session,reference,0);
         settingsRow(session,"Manage audio & rotation","",()->navigate(LIBRARY));
         settingsRow(session,"Save current profile","",()->editText("Profile name","Save your current library and settings.", "",false,value->{
             if(value.trim().isEmpty())return;JSONObject profiles=Store.obj(store.prefs.getString("profiles","{}"));Store.put(profiles,value.trim(),config);store.prefs.edit().putString("profiles",profiles.toString()).apply();toast("Profile saved");

@@ -78,7 +78,14 @@ final class Store {
         }
     }
     List<Track> source(JSONObject row)throws Exception{
-        if(!row.optString("file").isEmpty())return Collections.singletonList(new Track(row.optString("file"),row.optString("fileName")));
+        if(!row.optString("file").isEmpty()){
+            Uri file=Uri.parse(row.optString("file"));
+            if(!"content".equals(file.getScheme()))throw new IllegalArgumentException("Invalid file");
+            try(android.os.ParcelFileDescriptor fd=context.getContentResolver().openFileDescriptor(file,"r")){
+                if(fd==null)throw new java.io.IOException("File unavailable");
+            }
+            return Collections.singletonList(new Track(row.optString("file"),row.optString("fileName")));
+        }
         if(row.optString("folder").isEmpty())throw new IllegalArgumentException("Choose a folder or audio file");
         return tracks(row.optString("folder"));
     }

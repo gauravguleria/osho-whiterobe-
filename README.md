@@ -5,6 +5,11 @@ This project is not affiliated with Osho organizations. Audio is not bundled; us
 
 ## Features
 
+- Dedicated Discourses listening library: import local files or series, resume a talk, track completed recordings separately from meditation, and reuse saved discourse sources.
+- Stage-specific Download options for Gathering, Celebration and Discourses: preview selected local files, available storage, save offline, pause/resume/cancel, and reuse completed offline collections. OshoWorld offers free spoken-discourse downloads via its public website; use that official download flow and import local files. White Robe is independent, does not host the recordings, and does not claim ownership. Direct in-app music/remote bulk downloads are not enabled.
+- Offline collection copies are private to the app. In-progress copying is not resumable after an app/process restart or configuration change; completed collections survive restart. Unused copies can be deleted from the stage’s saved collections; copies referenced by settings, profiles, the discourse library or active playback are protected. Originals are never modified or deleted.
+
+
 - Guided first-run setup: choose English, Hindi or Russian, celebration, discourse, closing categories and optional gathering music. Each step can be skipped.
 - Simplified Library with green stage switches in chronological order, visible reorder/remove controls, a compact Home playlist, icon navigation and advanced options on demand.
 - Three bundled, credited historic portraits, a language dropdown, folder-only first-run setup, and optional individual files in Library.
@@ -125,3 +130,5 @@ See [SECURITY.md](SECURITY.md) for repository configuration and safe release pra
 ### v1.3.1 – Stitch visual fidelity
 
 The Android interface uses the approved prototype's actual PT Sans, Noto Serif and Source Code Pro typefaces, Material Symbols header/playback icons, ivory/olive surface tiers, 12dp cards, compact grouped Library and Settings rows, readiness badges, and circular playback controls. The approved Stitch project was not modified. The rewind control uses 10 seconds to match the prototype. Fonts and icon license information is in [FONT_CREDITS.md](FONT_CREDITS.md). Existing audio, progress, language, appearance settings and signing remain compatible.
+
+For emulator and physical-device acceptance checks, see [Device QA](docs/device-qa.md).

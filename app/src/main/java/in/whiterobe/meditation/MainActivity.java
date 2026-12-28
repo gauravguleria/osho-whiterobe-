@@ -29,8 +29,8 @@ public final class MainActivity extends Activity {
     private TextView nowTotal,nowMeta,homeHeading,homeMode;private LinearLayout timeRow;
     private boolean dark; private String appearance="system";
     private static final int TODAY=0,LIBRARY=1,HISTORY=2,SETTINGS=3,SESSION=4;
-    private static final int FOLDER=11,FILE=12,PORTRAIT=13,EXPORT=14;
-    private Store store;private Updater updater;
+    private static final int FOLDER=11,FILE=12,PORTRAIT=13,EXPORT=14,COPY_FOLDER=15,DISCOURSE_PLAYER=16;
+    private Store store;private Updater updater;private OfflineCollections.Job copyJob;private CancellationSignal offlineScan;
     private JSONObject config,manualConfig,manualDraft;private String draftDate="";private boolean manual=false,editingManual=false,busy=false;
     private int tab=0,pickStage,pickIndex,stageDetail=-1,wizardStep=-1;private boolean pickClosing,pickManual,planReady=false;
     private String language="en";
@@ -61,7 +61,7 @@ public final class MainActivity extends Activity {
             if(editingManual&&date.equals(draftDate)&&!draft.isEmpty())manualDraft=Store.obj(draft);
             else if(editingManual){editingManual=false;stageDetail=-1;tab=TODAY;}
         }
-        else if(PlaybackService.active){tab=SESSION;}
+        else if(PlaybackService.active){tab=PlaybackService.standalone?TODAY:SESSION;}
         else if(!store.prefs.getBoolean("guidedSetupComplete",false)){
             wizardStep=Math.max(0,Math.min(4,store.prefs.getInt("wizardStep",0)));
             if(!store.prefs.getBoolean("wizardOrderV2",false))wizardStep=new int[]{0,2,3,4,1}[wizardStep];tab=TODAY;
@@ -89,7 +89,7 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)applySystemBarAppearance();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",tab);out.putBoolean("editing",editingManual);if(editingManual&&manualDraft!=null){out.putString("manualDraft",manualDraft.toString());out.putString("draftDate",draftDate);}out.putInt("pickStage",pickStage);out.putInt("pickIndex",pickIndex);out.putBoolean("pickClosing",pickClosing);out.putBoolean("pickManual",pickManual);out.putInt("stageDetail",stageDetail);out.putInt("wizardStep",wizardStep);}
     @Override protected void onResume(){super.onResume();if(store!=null&&expireManual())render();}
-    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy();}
+    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(copyJob!=null){copyJob.cancel();if(isChangingConfigurations())toast("Import cancelled. Select the folder again.");}super.onDestroy();}
     @Override public void onBackPressed(){if(wizardStep>=0){if(wizardStep>0)wizardGo(wizardStep-1);else finishWizard();}else if(stageDetail>=0){stageDetail=-1;render();}else if(editingManual){navigate(TODAY);}else if(tab!=0){tab=0;render();}else super.onBackPressed();}
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
@@ -185,8 +185,8 @@ public final class MainActivity extends Activity {
         switch(tab){case TODAY:home();break;case LIBRARY:library();break;case HISTORY:history();break;case SESSION:session();break;default:settings();}
         if(tab==TODAY){
             startDock=vertical();startDock.setBackgroundColor(BG);startDock.setPadding(dp(20),dp(8),dp(20),dp(16));
-            startButton=button(PlaybackService.active?"Return to session":"Preparing…",true,()->{
-                if(PlaybackService.active){tab=SESSION;render();}
+            startButton=button(PlaybackService.active?(PlaybackService.standalone?"Return to player":"Return to session"):"Preparing…",true,()->{
+                if(PlaybackService.active){if(PlaybackService.standalone)openDiscourses();else{tab=SESSION;render();}}
                 else if(planReady)startMeditation();else continueSetup();
             });
             startButton.setTextSize(15);add(startDock,startButton,0);
@@ -227,9 +227,10 @@ public final class MainActivity extends Activity {
         putIconButton(line,iconButton(dark?"sun":"moon","Toggle theme",false,this::toggleTheme),0);
         putIconButton(line,iconButton("settings","Settings",false,()->navigate(SETTINGS)),4);add(body,line,0);
         LinearLayout nav=horizontal();nav.setBackground(bg(CARD,12));nav.setPadding(dp(4),dp(4),dp(4),dp(4));
-        for(int i=0;i<2;i++){final int target=i;Button b=button(i==0?"Today":"Library",false,()->navigate(target));b.setTextColor(tab==target?WHITE:MUTED);b.setBackground(ripple(bg(tab==target?SELECTED:Color.TRANSPARENT,8),8));b.setSelected(tab==target);weight(nav,b,0);}
+        for(int i=0;i<3;i++){final int target=i;Button b=button(i==0?"Today":i==1?"Library":"Discourses",false,()->{if(target==2)openDiscourses();else navigate(target);});b.setPadding(dp(4),dp(9),dp(4),dp(9));b.setTextColor(tab==target?WHITE:MUTED);b.setBackground(ripple(bg(tab==target?SELECTED:Color.TRANSPARENT,8),8));b.setSelected(tab==target);weight(nav,b,0);}
         add(body,nav,16);
     }
+    private void openDiscourses(){startActivityForResult(new Intent(this,DiscourseLibraryActivity.class),DISCOURSE_PLAYER);}
     private void pageHeader(String title){
         LinearLayout row=horizontal();putIconButton(row,iconButton("back","Back",false,()->navigate(tab==HISTORY?SETTINGS:TODAY)),0);
         weight(row,heading(title,20),8);row.addView(portrait(2),new LinearLayout.LayoutParams(dp(36),dp(36)));add(body,row,0);
@@ -277,7 +278,7 @@ public final class MainActivity extends Activity {
         LinearLayout hero=horizontal();hero.addView(portrait(0),new LinearLayout.LayoutParams(dp(64),dp(80)));
         LinearLayout labels=vertical();
         boolean stackMeta=PlaybackService.active||!"en".equals(language)||getResources().getConfiguration().screenWidthDp<360||getResources().getConfiguration().fontScale>1.15f;
-        LinearLayout meta=stackMeta?vertical():horizontal();readiness=bold(PlaybackService.active?"Meditation in progress":"Preparing…",12,AMBER);statusPill(readiness,PlaybackService.active);
+        LinearLayout meta=stackMeta?vertical():horizontal();readiness=bold(PlaybackService.active?(PlaybackService.standalone?"Listening to discourses":"Meditation in progress"):"Preparing…",12,AMBER);statusPill(readiness,PlaybackService.active);
         meta.addView(readiness,new LinearLayout.LayoutParams(-2,-2));
         TextView time=text(sessionTime()+" "+tr("Celebration"),12,MUTED);
         if(stackMeta)add(meta,time,4);else weight(meta,time,8);add(labels,meta,0);
@@ -372,6 +373,7 @@ public final class MainActivity extends Activity {
         boolean running=PlaybackService.active;
         if(tab==TODAY){if(wasRunning!=running){render();return;}if(startButton!=null){startButton.setEnabled(!busy&&(running||planReady||tr("Continue setup").contentEquals(startButton.getText())));if(planReady&&!running&&!tr(busy?"Preparing…":"Start meditation").contentEquals(startButton.getContentDescription()==null?"":startButton.getContentDescription()))buttonIcon(startButton,busy?"Preparing…":"Start meditation",R.drawable.symbol_play_arrow,ON_PRIMARY);}return;}
         if(tab!=SESSION||playerBox==null)return;
+        if(running&&PlaybackService.standalone){tab=TODAY;render();return;}
         if(running)startingAt=0;
         if(!running&&startingAt>0&&SystemClock.elapsedRealtime()-startingAt<1500){nowTitle.setText(tr("Preparing…"));nowStatus.setText("");progress.setVisibility(View.GONE);timeRow.setVisibility(View.GONE);nowMeta.setVisibility(View.GONE);playerControls().setVisibility(View.GONE);startButton.setVisibility(View.VISIBLE);return;}
         nowTitle.setText(running?prettyTrackTitle(PlaybackService.title):tr(PlaybackService.status));
@@ -505,10 +507,16 @@ public final class MainActivity extends Activity {
                         render();alert("Session changed","Review today's updated playlist, then start again.");return;
                     }
                     if(!store.prefs.edit().putString("pendingPlan",payload).commit()){alert("Storage error","Could not prepare session.");return;}
-                    if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},21);
-                    try{startingAt=SystemClock.elapsedRealtime();startForegroundService(new Intent(this,PlaybackService.class).setAction(PlaybackService.START));tab=SESSION;render();}
-                    catch(Exception e){store.log("ERROR","Service start failed: "+e.getClass().getSimpleName());alert("Playback could not start","Open the app and try again.");}
-                    refreshPlayer();
+                    try{
+                        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},21);
+                        startingAt=SystemClock.elapsedRealtime();
+                        if(startForegroundService(new Intent(this,PlaybackService.class).setAction(PlaybackService.START))==null)throw new IllegalStateException("Service unavailable");
+                    }catch(Exception e){
+                        startingAt=0;
+                        if(payload.equals(store.prefs.getString("pendingPlan","")))store.prefs.edit().remove("pendingPlan").apply();
+                        store.log("ERROR","Service start failed: "+e.getClass().getSimpleName());alert("Playback could not start","Open the app and try again.");refreshPlayer();return;
+                    }
+                    tab=SESSION;render();refreshPlayer();
                 });
             }catch(Exception e){runOnUiThread(()->{busy=false;if(rid!=renderId||isDestroyed()||isFinishing()){refreshPlayer();return;}render();alert("Check your playlist",e.getMessage());});}
         },"playlist-start").start();
@@ -598,6 +606,7 @@ public final class MainActivity extends Activity {
             TextView title=heading("Evening meditation, held in stillness",28);title.setGravity(Gravity.CENTER);add(body,title,16);
             TextView desc=text("Facilitate the evening White Robe meditation at your center or at home.",15,MUTED);desc.setGravity(Gravity.CENTER);add(body,desc,8);
             add(body,text("App language",13,WHITE),22);LinearLayout c=card(body);c.setPadding(dp(6),dp(0),dp(6),dp(0));add(c,languageDropdown(),0);add(body,textButton("More languages",()->alert("More languages","More translations will be added in future updates.")),8);
+            add(body,textButton("Listen to discourses",this::openDiscourses),8);
         }else{
             int stage=wizardStep-1;
             String[] explain={"Optional music for people arriving before the meditation.","Choose a folder of complete 20–30 minute celebration and silence recordings. Auto mode plays the next recording each day.","Choose a discourse series. The app remembers where you stop each day.","Choose one or more closing audio folders. You can change the rotation later."};
@@ -616,6 +625,7 @@ public final class MainActivity extends Activity {
                 if(rows.length()==0){rows.put(Store.row(stage==2,stage==0?10:stage==2?50:0));store.save(config);}
                 JSONObject row=rows.optJSONObject(0);
                 Button choose=secondaryButton(stage==2?"Choose discourse folder":"Choose music folder",()->pick(stage,0,false,FOLDER));buttonIcon(choose,stage==2?"Choose discourse folder":"Choose music folder",R.drawable.symbol_folder_open,ON_SECONDARY);add(body,choose,16);
+                add(body,textButton("Download options",()->sourceOptions(stage,0)),4);
                 LinearLayout c=card(body),statusRow=horizontal(),sourceLabels=vertical();
                 add(sourceLabels,text(row.optBoolean("silence")||!row.optString("file").isEmpty()?"Selected audio":"Selected folder",12,MUTED),0);add(sourceLabels,text(sourceName(row),16,WHITE),4);
                 TextView count=text(stage==1?"Auto-cycles daily":durationLabel(row),12,MUTED);add(sourceLabels,count,4);weight(statusRow,sourceLabels,0);
@@ -645,8 +655,7 @@ public final class MainActivity extends Activity {
                     wizardFolderReady=!store.stage(config,0).optBoolean("enabled");
                 }else{wizardFolderReady=false;count.setText(tr("Choose a folder to continue."));folderStatus.setName("warning");}
                 if(stage==0)add(body,textButton("Leave gathering music off for now",()->{Store.put(store.stage(config,0),"enabled",false);store.save(config);wizardGo(2);}),8);
-                if(stage==2){add(body,textButton("Discourse options",()->new AlertDialog.Builder(this).setTitle(tr("Discourse options"))
-                    .setItems(new String[]{tr("Playback duration")+": "+durationLabel(row),tr("Browse discourses on OshoWorld")},(d,w)->{if(w==0)changeDuration(row);else open("https://oshoworld.com/");}).setNegativeButton(tr("Cancel"),null).show()),8);}
+                if(stage==2)add(body,textButton("Playback duration",()->changeDuration(row)),8);
             }
         }
         LinearLayout bottom=vertical();bottom.setBackgroundColor(BG);bottom.setPadding(dp(20),dp(6),dp(20),dp(12));LinearLayout buttons=horizontal();
@@ -744,6 +753,7 @@ public final class MainActivity extends Activity {
         LinearLayout addSources=horizontal();
         Button folder=secondaryButton("Add folder",()->pickNewSource(stageIndex,FOLDER));buttonIcon(folder,"Add folder",R.drawable.symbol_folder_open,ON_SECONDARY);folder.setTextSize(13);
         Button file=button("Add file",false,()->pickNewSource(stageIndex,FILE));file.setTextSize(13);weight(addSources,folder,0);weight(addSources,file,8);add(body,addSources,16);
+        if(stageIndex<3)add(body,textButton("Download options",()->sourceOptions(stageIndex,-1)),4);
         LinearLayout sourceHeader=horizontal();weight(sourceHeader,bold("Audio sources",13,MUTED),0);Button another=textButton("Add another audio",()->new AlertDialog.Builder(this).setTitle(tr("Choose audio"))
             .setItems(new String[]{tr("Choose a folder"),tr("Choose a single file"),tr("Add silence")},(d,w)->{
                 if(w==0)pickNewSource(stageIndex,FOLDER);else if(w==1)pickNewSource(stageIndex,FILE);else addSilenceSource(stageIndex);
@@ -751,7 +761,6 @@ public final class MainActivity extends Activity {
         LinearLayout sourceRows=grouped(body,4);
         for(int j=0;j<count;j++)rowCard(sourceRows,stageIndex,j,false,rows.optJSONObject(j),count==1?tr("Audio"):tr("Audio")+" "+(j+1));
         if(rows.length()>1&&!stage.optBoolean("multiple"))add(body,button("Enable saved audio entries",false,()->{Store.put(stage,"multiple",true);saveEdit();render();}),8);
-        if(stageIndex==2)add(body,textButton("Browse discourses on OshoWorld",()->open("https://oshoworld.com/")),12);
         add(body,button("Done",true,()->{stageDetail=-1;render();}),16);
     }
     private void chooseClosingToday(JSONObject cfg){
@@ -822,11 +831,13 @@ public final class MainActivity extends Activity {
     private void chooseSource(int stage,int index,boolean closing,JSONObject r){
         ArrayList<String> opts=new ArrayList<>(Arrays.asList("Choose a folder","Choose a single file","Add silence"));
         if(!r.optString("folder").isEmpty()&&!r.optString("file").isEmpty())opts.add("Use folder rotation");
+        if(!closing&&stage<3)opts.add("Download options");
         String[] displayed=opts.stream().map(this::tr).toArray(String[]::new);
         new AlertDialog.Builder(this).setTitle(tr("Choose audio")).setItems(displayed,(d,w)->{
             if(w==0)pick(stage,index,closing,FOLDER);
             else if(w==1)pick(stage,index,closing,FILE);
             else if(w==2){boolean newCategory=closing&&!hasSource(r);Store.put(r,"silence",true);if(r.optInt("minutes")==0)Store.put(r,"minutes",10);if(newCategory)addClosingCategory(editConfig(),index);Store.put(store.stage(editConfig(),stage),"enabled",true);saveEdit();render();}
+            else if("Download options".equals(opts.get(w)))sourceOptions(stage,index);
             else {Store.put(r,"file","");Store.put(r,"fileName","");Store.put(r,"custom",false);Store.put(r,"silence",false);saveEdit();render();}
         }).setNegativeButton(tr("Cancel"),null).show();
     }
@@ -872,21 +883,28 @@ public final class MainActivity extends Activity {
     private void pick(int stage,int index,boolean closing,int request){
         pickStage=stage;pickIndex=index;pickClosing=closing;pickManual=editingManual;
         Intent i;
-        if(request==FOLDER)i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        if(request==FOLDER||request==COPY_FOLDER)i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         else i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try{startActivityForResult(i,request);}catch(Exception e){alert("Picker unavailable","A document provider is required.");}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        super.onActivityResult(request,result,data);if(request==DISCOURSE_PLAYER){if(result==RESULT_OK&&data!=null&&data.getBooleanExtra("returnMeditation",false)&&PlaybackService.active&&!PlaybackService.standalone){wizardStep=-1;tab=SESSION;render();}return;}if(result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
         try{
             if(request==EXPORT){writeLog(uri);return;}
             if(!"content".equals(uri.getScheme()))throw new SecurityException("Invalid document URI");
             if((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)==0)throw new SecurityException("Read access not granted");
+            // A temporary picker grant is sufficient for an offline copy; never keep
+            // an external permission after a cancelled scan or successful private copy.
+            if(request==COPY_FOLDER){previewOfflineCopy(uri);return;}
             getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
             if(request==PORTRAIT){cachedPortraitUri=null;store.prefs.edit().putString("portrait",uri.toString()).apply();render();return;}
             if(request!=FILE&&request!=FOLDER)return;
+            applyPickedSource(uri,request);
+        }catch(Exception e){store.log("ERROR","Document operation failed: "+e.getClass().getSimpleName());alert("Could not access document","Choose a local file or folder with persistent read permission.");}
+    }
+    private void applyPickedSource(Uri uri,int request){
             if(pickManual&&(!editingManual||!Store.today().equals(draftDate))){discardDraft();navigate(TODAY);return;}
             JSONObject cfg=editConfig();JSONArray rows=pickClosing?cfg.optJSONArray("closing"):store.rows(cfg,pickStage);
             JSONObject r=rows.optJSONObject(pickIndex);boolean append=!pickClosing&&r==null&&pickIndex==rows.length();
@@ -902,7 +920,137 @@ public final class MainActivity extends Activity {
             if(editingManual)Store.put(r,"custom",true);
             if(pickClosing&&!hadSource){addClosingCategory(cfg,pickIndex);}
             saveEdit();store.log("INFO","Audio source selected");render();
-        }catch(Exception e){store.log("ERROR","Document operation failed: "+e.getClass().getSimpleName());alert("Could not access document","Choose a local file or folder with persistent read permission.");}
+    }
+    private void sourceOptions(int stage,int index){
+        if(copyJob!=null){toast("An import is already running");return;}
+        ArrayList<String> options=new ArrayList<>();
+        options.add("Save a local folder offline");
+        if(stage==2)options.add("Browse discourses on OshoWorld");
+        String message=stage==2?"Download talks from the official website, then select the saved folder or file. Direct in-app downloads are not available yet.":"Direct online music downloads are not available. Choose audio already on your device.";
+        LinearLayout content=vertical();content.setPadding(dp(20),dp(8),dp(20),0);
+        add(content,text(message,14,MUTED),0);
+        add(content,button(options.get(0),true,()->{}),8);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr(stageTitle(stage))+" · "+tr("Download options")).setView(content).setNegativeButton(tr("Cancel"),null).create();
+        ((Button)content.getChildAt(1)).setOnClickListener(v->{dialog.dismiss();if(index<0)pickNewSource(stage,COPY_FOLDER);else pick(stage,index,false,COPY_FOLDER);});
+        add(content,textButton("Choose a single file",()->{dialog.dismiss();if(index<0)pickNewSource(stage,FILE);else pick(stage,index,false,FILE);}),4);
+        add(content,textButton("Saved offline collections",()->{dialog.dismiss();chooseSavedOffline(stage,index);}),8);
+        if(stage==2)add(content,textButton(options.get(1),()->{dialog.dismiss();open("https://oshoworld.com/audio");}),8);
+        dialog.show();
+    }
+    private void chooseSavedOffline(int stage,int index){
+        final int generation=renderId;final boolean manualPick=editingManual;
+        String[] categories={"gathering","celebration","discourses"};
+        new Thread(()->{
+            List<OfflineCollections.Saved> saved=OfflineCollections.list(this,categories[stage]);
+            runOnUiThread(()->{if(isDestroyed()||isFinishing()||generation!=renderId)return;
+                if(saved.isEmpty()){alert("Saved offline collections","No saved collections");return;}
+                String[] labels=new String[saved.size()];for(int i=0;i<labels.length;i++){OfflineCollections.Saved c=saved.get(i);labels[i]=c.name+" · "+c.files+" · "+formatBytes(c.bytes);}
+                new AlertDialog.Builder(this).setTitle(tr("Saved offline collections")).setItems(labels,(d,w)->{
+                    if(generation!=renderId||manualPick!=editingManual)return;
+                    pickStage=stage;pickIndex=index;pickManual=manualPick;pickClosing=false;
+                    if(index<0){JSONArray rows=store.rows(editConfig(),stage);pickIndex=rows.length();int n=store.stage(editConfig(),stage).optBoolean("multiple")?rows.length():Math.min(1,rows.length());for(int j=0;j<n;j++)if(!hasSource(rows.optJSONObject(j))){pickIndex=j;break;}}
+                    try{applyPickedSource(saved.get(w).treeUri,FOLDER);}catch(Exception ex){alert("Could not access document","Please try again.");}
+                }).setNegativeButton(tr("Cancel"),null)
+                    .setNeutralButton(tr("Delete offline copy"),(d,w)->chooseOfflineDeletion(saved,labels,generation,manualPick)).show();
+            });
+        },"offline-collections").start();
+    }
+    private void chooseOfflineDeletion(List<OfflineCollections.Saved> saved,String[] labels,int generation,boolean manualPick){
+        if(isFinishing()||isDestroyed()||generation!=renderId||manualPick!=editingManual)return;
+        new AlertDialog.Builder(this).setTitle(tr("Delete offline copy")).setItems(labels,(d,w)->{
+            OfflineCollections.Saved entry=saved.get(w);
+            new AlertDialog.Builder(this).setTitle(tr("Delete this offline copy?"))
+                .setMessage(entry.name+" · "+formatBytes(entry.bytes)+"\n\n"+tr("This only removes the saved copy on this device. Your original files will remain."))
+                .setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Delete"),(confirm,which)->{
+                    if(isFinishing()||isDestroyed()||generation!=renderId||manualPick!=editingManual)return;
+                    if(busy){alert("Collection is in use","Stop playback before deleting offline audio.");return;}
+                    OfflineCollections.RemovalResult result=OfflineCollections.remove(this,entry.treeUri,manualDraft,reclaimed->{
+                        if(isFinishing()||isDestroyed())return;
+                        if(reclaimed)toast("Offline copy deleted");
+                        else alert("Could not delete offline copy","Some storage could not be reclaimed. Cleanup will be retried.");
+                    });
+                    if(result==OfflineCollections.RemovalResult.IN_USE)alert("Collection is in use","Remove this collection from meditation settings, saved profiles and the discourse library before deleting.");
+                    else if(result==OfflineCollections.RemovalResult.PLAYBACK_ACTIVE)alert("Collection is in use","Stop playback before deleting offline audio.");
+                    else if(result==OfflineCollections.RemovalResult.IMPORT_ACTIVE)alert("Collection is in use","Wait for the offline import to finish.");
+                    else if(result==OfflineCollections.RemovalResult.FAILED)alert("Could not delete offline copy","Please try again.");
+                }).show();
+        }).setNegativeButton(tr("Cancel"),null).show();
+    }
+    private void previewOfflineCopy(Uri folder){
+        final int generation=renderId,stage=pickStage,index=pickIndex;final boolean manualPick=pickManual;
+        if(offlineScan!=null)offlineScan.cancel();
+        CancellationSignal signal=new CancellationSignal();offlineScan=signal;
+        ProgressDialog loading=new ProgressDialog(this);loading.setMessage(tr("Checking folder…"));
+        loading.setCancelable(true);loading.setCanceledOnTouchOutside(false);
+        loading.setButton(DialogInterface.BUTTON_NEGATIVE,tr("Cancel"),(dialog,which)->cancelOfflineScan(signal));
+        loading.setOnCancelListener(dialog->cancelOfflineScan(signal));loading.show();
+        new Thread(()->{
+            try{
+                String name=store.label(DocumentsContract.buildDocumentUriUsingTree(folder,DocumentsContract.getTreeDocumentId(folder)),signal);
+                OfflineCollections.Preview preview=OfflineCollections.preview(this,store.tracks(folder.toString(),signal),signal);
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing())return;
+                    loading.dismiss();
+                    if(offlineScan!=signal||signal.isCanceled())return;offlineScan=null;
+                    if(generation!=renderId||manualPick!=editingManual)return;
+                    if(preview.items.isEmpty()){alert("Select audio","No audio files found. Choose another folder.");return;}
+                    showOfflineSelection(preview,name,stage,index,manualPick,generation);
+                });
+            }catch(Exception e){runOnUiThread(()->{
+                if(isDestroyed()||isFinishing())return;loading.dismiss();
+                if(offlineScan!=signal||signal.isCanceled())return;offlineScan=null;
+                if(generation==renderId&&manualPick==editingManual)alert("Could not access document","Folder unreadable. Choose it again.");
+            });}
+        },"offline-preview").start();
+    }
+    private void cancelOfflineScan(CancellationSignal signal){
+        if(offlineScan==signal)offlineScan=null;
+        signal.cancel();
+    }
+    private void showOfflineSelection(OfflineCollections.Preview preview,String name,int stage,int index,boolean manualPick,int generation){
+        String[] labels=new String[preview.items.size()];boolean[] selected=new boolean[labels.length];Arrays.fill(selected,true);
+        for(int i=0;i<labels.length;i++){OfflineCollections.Item item=preview.items.get(i);labels[i]=item.track.name+"  ·  "+(item.bytes<0?tr("Unknown size"):formatBytes(item.bytes));}
+        String summary=tr("Available storage")+": "+formatBytes(preview.availableBytes);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle(name).setMultiChoiceItems(labels,selected,(dialog,which,checked)->{
+            selected[which]=checked;updateOfflineSelection((AlertDialog)dialog,preview,selected,summary);
+        }).setNegativeButton(tr("Cancel"),null).setNeutralButton(tr("Clear selection"),null).setPositiveButton(tr("Save offline"),null).create();
+        d.setOnShowListener(v->{updateOfflineSelection(d,preview,selected,summary);
+            d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(w->{boolean all=true;for(boolean value:selected)all&=value;Arrays.fill(selected,!all);for(int i=0;i<selected.length;i++)d.getListView().setItemChecked(i,!all);updateOfflineSelection(d,preview,selected,summary);});
+            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
+                ArrayList<OfflineCollections.Item> items=new ArrayList<>();for(int i=0;i<selected.length;i++)if(selected[i])items.add(preview.items.get(i));
+                if(items.isEmpty())return;d.dismiss();startOfflineCopy(stage,index,manualPick,generation,name,items);
+            });
+        });d.show();
+    }
+    private void updateOfflineSelection(AlertDialog d,OfflineCollections.Preview preview,boolean[] selected,String summary){
+        long bytes=0;int count=0,unknown=0;
+        for(int i=0;i<selected.length;i++)if(selected[i]){count++;long size=preview.items.get(i).bytes;if(size<0)unknown++;else bytes=size>Long.MAX_VALUE-bytes?Long.MAX_VALUE:bytes+size;}
+        d.setTitle(count+" "+tr("Selected audio")+" · "+formatBytes(bytes)+(unknown>0?" + "+unknown+" "+tr("Unknown size"):"")+"\n"+summary);
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(count>0&&bytes<=preview.availableBytes);
+        d.getButton(AlertDialog.BUTTON_NEUTRAL).setText(tr(count==selected.length?"Clear selection":"Select all"));
+    }
+    private String formatBytes(long bytes){return android.text.format.Formatter.formatFileSize(this,Math.max(0,bytes));}
+    private void startOfflineCopy(int stage,int index,boolean manualPick,int generation,String name,List<OfflineCollections.Item> items){
+        LinearLayout panel=vertical();panel.setPadding(dp(20),dp(12),dp(20),dp(4));
+        TextView label=text("Saving offline…",14,WHITE);add(panel,label,0);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setIndeterminate(true);add(panel,bar,12);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle(tr("Save offline")).setView(panel).setCancelable(false).setNegativeButton(tr("Cancel"),null).setNeutralButton(tr("Pause"),null).create();d.show();
+        d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{if(copyJob!=null)copyJob.cancel();});
+        final boolean[] paused={false};
+        d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{if(copyJob==null)return;paused[0]=!paused[0];if(paused[0])copyJob.pause();else copyJob.resume();d.getButton(AlertDialog.BUTTON_NEUTRAL).setText(tr(paused[0]?"Resume":"Pause"));});
+        String[] categories={"gathering","celebration","discourses"};
+        try{
+            copyJob=OfflineCollections.start(this,categories[stage],name,items,new OfflineCollections.Listener(){
+                public void onProgress(OfflineCollections.Progress p){if(!isDestroyed()&&!isFinishing()){label.setText(tr(p.paused?"Paused":"Saving offline…")+" · "+p.completed+"/"+p.total+" · "+formatBytes(p.bytes));bar.setIndeterminate(p.unknownCount>0||p.knownBytes<=0);if(p.unknownCount==0&&p.knownBytes>0){bar.setMax(1000);bar.setProgress((int)Math.min(1000,1000.0*p.bytes/p.knownBytes));}}}
+                public void onComplete(Uri treeUri,int files,int duplicates){
+                    copyJob=null;if(isDestroyed()||isFinishing())return;d.dismiss();
+                    if(generation!=renderId||manualPick!=editingManual||(manualPick&&!Store.today().equals(draftDate))){toast("Saved offline");return;}
+                    new AlertDialog.Builder(MainActivity.this).setTitle(tr("Saved offline")).setMessage(files+" "+tr("Recordings")).setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Use this folder"),(dialog,w)->{try{if(generation!=renderId)return;pickStage=stage;pickIndex=index;pickClosing=false;pickManual=manualPick;applyPickedSource(treeUri,FOLDER);}catch(Exception e){alert("Could not access document","Please try again.");}}).show();
+                }
+                public void onError(String message){copyJob=null;if(!isDestroyed()&&!isFinishing()){d.dismiss();alert("Import failed",message);}}
+                public void onCancelled(){copyJob=null;if(!isDestroyed()&&!isFinishing())d.dismiss();}
+            });
+        }catch(Exception e){d.dismiss();alert("Import failed","Please try again.");}
     }
     private void history(){
         pageHeader("Meditation history");add(body,text("Playback records and discourse positions are stored on this device.",14,MUTED),6);

@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
     private TextView nowTotal,nowMeta,homeHeading,homeMode;private LinearLayout timeRow;
     private boolean dark; private String appearance="system";
     private static final int TODAY=0,LIBRARY=1,HISTORY=2,SETTINGS=3,SESSION=4;
-    private static final int FOLDER=11,FILE=12,PORTRAIT=13,EXPORT=14,COPY_FOLDER=15,DISCOURSE_PLAYER=16;
+    private static final int FOLDER=11,FILE=12,PORTRAIT=13,EXPORT=14,COPY_FOLDER=15,DISCOURSE_PLAYER=16,BATCH_FOLDERS=17;
     private Store store;private Updater updater;private OfflineCollections.Job copyJob;private CancellationSignal offlineScan;
     private JSONObject config,manualConfig,manualDraft;private String draftDate="";private boolean manual=false,editingManual=false,busy=false;
     private int tab=0,pickStage,pickIndex,stageDetail=-1,wizardStep=-1;private boolean pickClosing,pickManual,planReady=false;
@@ -625,7 +625,7 @@ public final class MainActivity extends Activity {
                 if(rows.length()==0){rows.put(Store.row(stage==2,stage==0?10:stage==2?50:0));store.save(config);}
                 JSONObject row=rows.optJSONObject(0);
                 Button choose=secondaryButton(stage==2?"Choose discourse folder":"Choose music folder",()->pick(stage,0,false,FOLDER));buttonIcon(choose,stage==2?"Choose discourse folder":"Choose music folder",R.drawable.symbol_folder_open,ON_SECONDARY);add(body,choose,16);
-                add(body,textButton("Download options",()->sourceOptions(stage,0)),4);
+                add(body,textButton("Browse catalogue",()->browseCatalogue(stage)),4);
                 LinearLayout c=card(body),statusRow=horizontal(),sourceLabels=vertical();
                 add(sourceLabels,text(row.optBoolean("silence")||!row.optString("file").isEmpty()?"Selected audio":"Selected folder",12,MUTED),0);add(sourceLabels,text(sourceName(row),16,WHITE),4);
                 TextView count=text(stage==1?"Auto-cycles daily":durationLabel(row),12,MUTED);add(sourceLabels,count,4);weight(statusRow,sourceLabels,0);
@@ -751,13 +751,17 @@ public final class MainActivity extends Activity {
         if(rows.length()==0){rows.put(Store.row(stageIndex==2,stageIndex==0?10:stageIndex==2?50:0));saveEdit();}
         int count=stage.optBoolean("multiple")?rows.length():1;
         LinearLayout addSources=horizontal();
-        Button folder=secondaryButton("Add folder",()->pickNewSource(stageIndex,FOLDER));buttonIcon(folder,"Add folder",R.drawable.symbol_folder_open,ON_SECONDARY);folder.setTextSize(13);
+        Button folder=secondaryButton("Add folder",()->pickNewSource(stageIndex,stageIndex<3?BATCH_FOLDERS:FOLDER));buttonIcon(folder,"Add folder",R.drawable.symbol_folder_open,ON_SECONDARY);folder.setTextSize(13);
         Button file=button("Add file",false,()->pickNewSource(stageIndex,FILE));file.setTextSize(13);weight(addSources,folder,0);weight(addSources,file,8);add(body,addSources,16);
-        if(stageIndex<3)add(body,textButton("Download options",()->sourceOptions(stageIndex,-1)),4);
-        LinearLayout sourceHeader=horizontal();weight(sourceHeader,bold("Audio sources",13,MUTED),0);Button another=textButton("Add another audio",()->new AlertDialog.Builder(this).setTitle(tr("Choose audio"))
-            .setItems(new String[]{tr("Choose a folder"),tr("Choose a single file"),tr("Add silence")},(d,w)->{
-                if(w==0)pickNewSource(stageIndex,FOLDER);else if(w==1)pickNewSource(stageIndex,FILE);else addSilenceSource(stageIndex);
-            }).setNegativeButton(tr("Cancel"),null).show());another.setTextSize(13);sourceHeader.addView(another);add(body,sourceHeader,16);
+        if(stageIndex<3){
+            add(body,textButton("Browse catalogue",()->browseCatalogue(stageIndex)),4);
+            add(body,textButton("Saved offline collections",()->chooseSavedOffline(stageIndex,-1)),4);
+            add(body,textButton("Save a local folder offline",()->pickNewSource(stageIndex,COPY_FOLDER)),4);
+        }
+        LinearLayout sourceHeader=horizontal();
+        weight(sourceHeader,bold("Audio sources",13,MUTED),0);
+        sourceHeader.addView(textButton("Add silence",()->addSilenceSource(stageIndex)));
+        add(body,sourceHeader,16);
         LinearLayout sourceRows=grouped(body,4);
         for(int j=0;j<count;j++)rowCard(sourceRows,stageIndex,j,false,rows.optJSONObject(j),count==1?tr("Audio"):tr("Audio")+" "+(j+1));
         if(rows.length()>1&&!stage.optBoolean("multiple"))add(body,button("Enable saved audio entries",false,()->{Store.put(stage,"multiple",true);saveEdit();render();}),8);
@@ -831,13 +835,13 @@ public final class MainActivity extends Activity {
     private void chooseSource(int stage,int index,boolean closing,JSONObject r){
         ArrayList<String> opts=new ArrayList<>(Arrays.asList("Choose a folder","Choose a single file","Add silence"));
         if(!r.optString("folder").isEmpty()&&!r.optString("file").isEmpty())opts.add("Use folder rotation");
-        if(!closing&&stage<3)opts.add("Download options");
+        if(!closing&&stage<3)opts.add("Save a local folder offline");
         String[] displayed=opts.stream().map(this::tr).toArray(String[]::new);
         new AlertDialog.Builder(this).setTitle(tr("Choose audio")).setItems(displayed,(d,w)->{
             if(w==0)pick(stage,index,closing,FOLDER);
             else if(w==1)pick(stage,index,closing,FILE);
             else if(w==2){boolean newCategory=closing&&!hasSource(r);Store.put(r,"silence",true);if(r.optInt("minutes")==0)Store.put(r,"minutes",10);if(newCategory)addClosingCategory(editConfig(),index);Store.put(store.stage(editConfig(),stage),"enabled",true);saveEdit();render();}
-            else if("Download options".equals(opts.get(w)))sourceOptions(stage,index);
+            else if("Save a local folder offline".equals(opts.get(w)))pick(stage,index,false,COPY_FOLDER);
             else {Store.put(r,"file","");Store.put(r,"fileName","");Store.put(r,"custom",false);Store.put(r,"silence",false);saveEdit();render();}
         }).setNegativeButton(tr("Cancel"),null).show();
     }
@@ -883,7 +887,7 @@ public final class MainActivity extends Activity {
     private void pick(int stage,int index,boolean closing,int request){
         pickStage=stage;pickIndex=index;pickClosing=closing;pickManual=editingManual;
         Intent i;
-        if(request==FOLDER||request==COPY_FOLDER)i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        if(request==FOLDER||request==COPY_FOLDER||request==BATCH_FOLDERS)i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         else i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try{startActivityForResult(i,request);}catch(Exception e){alert("Picker unavailable","A document provider is required.");}
@@ -898,6 +902,7 @@ public final class MainActivity extends Activity {
             // A temporary picker grant is sufficient for an offline copy; never keep
             // an external permission after a cancelled scan or successful private copy.
             if(request==COPY_FOLDER){previewOfflineCopy(uri);return;}
+            if(request==BATCH_FOLDERS){selectFolders(uri);return;}
             getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
             if(request==PORTRAIT){cachedPortraitUri=null;store.prefs.edit().putString("portrait",uri.toString()).apply();render();return;}
             if(request!=FILE&&request!=FOLDER)return;
@@ -912,7 +917,7 @@ public final class MainActivity extends Activity {
             if(r==null)throw new IllegalStateException("Missing selected row");
             boolean hadSource=hasSource(r);
             if(request==FOLDER){
-                Uri doc=DocumentsContract.buildDocumentUriUsingTree(uri,DocumentsContract.getTreeDocumentId(uri));
+                Uri doc=AudioFolderBrowser.document(uri);
                 Store.put(r,"folder",uri.toString());Store.put(r,"folderName",store.label(doc));Store.put(r,"file","");Store.put(r,"fileName","");
             }else{Store.put(r,"file",uri.toString());Store.put(r,"fileName",store.label(uri));}
             if(append){rows.put(r);Store.put(store.stage(cfg,pickStage),"multiple",rows.length()>1);}
@@ -921,30 +926,57 @@ public final class MainActivity extends Activity {
             if(pickClosing&&!hadSource){addClosingCategory(cfg,pickIndex);}
             saveEdit();store.log("INFO","Audio source selected");render();
     }
-    private void sourceOptions(int stage,int index){
-        if(copyJob!=null){toast("An import is already running");return;}
-        ArrayList<String> options=new ArrayList<>();
-        options.add("Save a local folder offline");
-        if(stage==2)options.add("Browse discourses on OshoWorld");
-        String message=stage==2?"Download talks from the official website, then select the saved folder or file. Direct in-app downloads are not available yet.":"Direct online music downloads are not available. Choose audio already on your device.";
-        LinearLayout content=vertical();content.setPadding(dp(20),dp(8),dp(20),0);
-        add(content,text(message,14,MUTED),0);
-        add(content,button(options.get(0),true,()->{}),8);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr(stageTitle(stage))+" · "+tr("Download options")).setView(content).setNegativeButton(tr("Cancel"),null).create();
-        ((Button)content.getChildAt(1)).setOnClickListener(v->{dialog.dismiss();if(index<0)pickNewSource(stage,COPY_FOLDER);else pick(stage,index,false,COPY_FOLDER);});
-        add(content,textButton("Choose a single file",()->{dialog.dismiss();if(index<0)pickNewSource(stage,FILE);else pick(stage,index,false,FILE);}),4);
-        add(content,textButton("Saved offline collections",()->{dialog.dismiss();chooseSavedOffline(stage,index);}),8);
-        if(stage==2)add(content,textButton(options.get(1),()->{dialog.dismiss();open("https://oshoworld.com/audio");}),8);
-        dialog.show();
+    private void browseCatalogue(int stage){
+        if(stage==2)new OshoDiscourseBrowser(this,this::tr).show();
+        else new AudioCatalogue(this,stage,this::tr).show();
+    }
+    private void selectFolders(Uri tree){
+        int stage=pickStage,generation=renderId;
+        boolean manualPick=pickManual;
+        new AudioFolderBrowser(this,tree,this::tr,folders->{
+            if(isFinishing()||isDestroyed()||generation!=renderId||editingManual!=manualPick)return;
+            if(manualPick&&!Store.today().equals(draftDate)){discardDraft();navigate(TODAY);return;}
+            try{
+                getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                JSONObject cfg=editConfig();
+                JSONArray rows=store.rows(cfg,stage);
+                ArrayList<JSONObject> additions=new ArrayList<>();
+                HashSet<String> known=new HashSet<>();
+                for(int j=0;j<rows.length();j++){
+                    JSONObject row=rows.optJSONObject(j);
+                    if(row!=null&&!row.optBoolean("silence")&&row.optString("file").isEmpty()
+                            &&!row.optString("folder").isEmpty()){
+                        known.add(AudioFolderBrowser.document(Uri.parse(row.optString("folder"))).toString());
+                    }
+                }
+                for(Uri folder:folders){
+                    Uri document=AudioFolderBrowser.document(folder);
+                    if(!known.add(document.toString()))continue;
+                    JSONObject row=Store.row(stage==2,stage==0?10:stage==2?50:0);
+                    Store.put(row,"folder",folder.toString());
+                    Store.put(row,"folderName",store.label(document));
+                    if(editingManual)Store.put(row,"custom",true);
+                    additions.add(row);
+                }
+                if(additions.isEmpty())return;
+                for(JSONObject row:additions){
+                    int empty=-1;
+                    for(int j=0;j<rows.length();j++)if(!hasSource(rows.optJSONObject(j))){empty=j;break;}
+                    if(empty<0)rows.put(row);else rows.put(empty,row);
+                }
+                Store.put(store.stage(cfg,stage),"multiple",rows.length()>1);
+                Store.put(store.stage(cfg,stage),"enabled",true);
+                saveEdit();render();
+            }catch(Exception e){alert("Could not access document","Choose a local file or folder with persistent read permission.");}
+        }).show();
     }
     private void chooseSavedOffline(int stage,int index){
         final int generation=renderId;final boolean manualPick=editingManual;
-        String[] categories={"gathering","celebration","discourses"};
         new Thread(()->{
-            List<OfflineCollections.Saved> saved=OfflineCollections.list(this,categories[stage]);
+            List<OfflineCollections.Saved> saved=OfflineCollections.listAll(this);
             runOnUiThread(()->{if(isDestroyed()||isFinishing()||generation!=renderId)return;
                 if(saved.isEmpty()){alert("Saved offline collections","No saved collections");return;}
-                String[] labels=new String[saved.size()];for(int i=0;i<labels.length;i++){OfflineCollections.Saved c=saved.get(i);labels[i]=c.name+" · "+c.files+" · "+formatBytes(c.bytes);}
+                String[] labels=new String[saved.size()];for(int i=0;i<labels.length;i++){OfflineCollections.Saved c=saved.get(i);labels[i]=c.displayName()+" · "+c.files+" · "+formatBytes(c.bytes);}
                 new AlertDialog.Builder(this).setTitle(tr("Saved offline collections")).setItems(labels,(d,w)->{
                     if(generation!=renderId||manualPick!=editingManual)return;
                     pickStage=stage;pickIndex=index;pickManual=manualPick;pickClosing=false;

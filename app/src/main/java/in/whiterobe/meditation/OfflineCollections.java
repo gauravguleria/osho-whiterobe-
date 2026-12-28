@@ -49,10 +49,13 @@ final class OfflineCollections {
     }
     static final class Saved {
         final Uri treeUri;
-        final String name;
+        final String name,source;
         final int files;
         final long bytes;
-        Saved(Uri treeUri,String name,int files,long bytes){this.treeUri=treeUri;this.name=name;this.files=files;this.bytes=bytes;}
+        Saved(Uri treeUri,String name,int files,long bytes,String source){
+            this.treeUri=treeUri;this.name=name;this.files=files;this.bytes=bytes;this.source=source;
+        }
+        String displayName(){return source.isEmpty()?name:name+" · "+source;}
     }
     static final class Progress {
         final long bytes,knownBytes;
@@ -85,6 +88,12 @@ final class OfflineCollections {
     }
 
     /** Call off UI thread; lists intact, published collections, even if no source row points to them yet. */
+    static List<Saved> listAll(Context context){
+        List<Saved> saved=new ArrayList<>();
+        for(String category:CATEGORIES)saved.addAll(list(context,category));
+        saved.sort((first,second)->Rotation.compareNames(first.name,second.name));
+        return saved;
+    }
     static List<Saved> list(Context c,String category){
         if(!allowed(category))throw new IllegalArgumentException("Invalid category");
         ArrayList<Saved> saved=new ArrayList<>();
@@ -105,7 +114,7 @@ final class OfflineCollections {
                     File audio=existingTrack(f,track);
                     total=CollectionMath.add(total,audio.length());
                 }
-                saved.add(new Saved(treeUri(c,category,f.getName()),manifest.getString("name"),tracks.length(),total));
+                saved.add(new Saved(treeUri(c,category,f.getName()),manifest.getString("name"),tracks.length(),total,manifest.optString("source")));
             }catch(Exception ignored){}
         }
         saved.sort((a,b)->a.name.compareToIgnoreCase(b.name));
@@ -154,7 +163,30 @@ final class OfflineCollections {
             unique.putIfAbsent(item.track.uri,item);
         }
         if(unique.isEmpty()||unique.size()>MAX_TRACKS)throw new IllegalArgumentException("Select audio files");
-        Job job=new Job(c.getApplicationContext(),category,name,new ArrayList<>(unique.values()),listener,selected.size()-unique.size());
+        return startJob(c,category,name,new ArrayList<>(unique.values()),listener,selected.size()-unique.size(),null);
+    }
+
+    interface DiscourseInput {
+        InputStream open(String path) throws IOException;
+    }
+
+    static Job startDiscourse(Context context,String title,List<OshoWorldDiscourse.Episode> episodes,Listener listener){
+        return startDiscourse(context,title,episodes,listener,OshoWorldDiscourse::openAudio);
+    }
+
+    static Job startDiscourse(Context context,String title,List<OshoWorldDiscourse.Episode> episodes,
+                              Listener listener,DiscourseInput input){
+        if(episodes.isEmpty()||episodes.size()>MAX_TRACKS||listener==null||input==null)
+            throw new IllegalArgumentException("Select discourse files");
+        LinkedHashMap<String,Item> items=new LinkedHashMap<>();
+        for(OshoWorldDiscourse.Episode episode:episodes)
+            items.putIfAbsent(episode.path,new Item(new Store.Track(episode.path,episode.title),-1));
+        return startJob(context,"discourses",title,new ArrayList<>(items.values()),listener,episodes.size()-items.size(),input);
+    }
+
+    private static Job startJob(Context context,String category,String name,List<Item> items,Listener listener,
+                                int duplicates,DiscourseInput input){
+        Job job=new Job(context.getApplicationContext(),category,name,items,listener,duplicates,input);
         synchronized(OPERATIONS){
             activeJobs++;
             try{WORKER.execute(job);}
@@ -168,6 +200,7 @@ final class OfflineCollections {
         private final String category,name;
         private final List<Item> items;
         private final Listener listener;
+        private final DiscourseInput discourseInput;
         private final Handler main=new Handler(Looper.getMainLooper());
         private final Object control=new Object();
         private final int selectionDuplicates,unknown;
@@ -177,7 +210,8 @@ final class OfflineCollections {
         private volatile int completed=0;
         private long lastPosted=0;
 
-        Job(Context context,String category,String name,List<Item> items,Listener listener,int selectionDuplicates){
+        Job(Context context,String category,String name,List<Item> items,Listener listener,int selectionDuplicates,DiscourseInput discourseInput){
+            this.discourseInput=discourseInput;
             this.context=context;this.category=category;this.name=name==null||name.trim().isEmpty()?"Offline collection":name;
             this.items=items;this.listener=listener;this.selectionDuplicates=selectionDuplicates;
             Preview p=new Preview(items,0);known=p.knownBytes;unknown=p.unknownCount;
@@ -228,6 +262,7 @@ final class OfflineCollections {
                 staging=new File(categoryDir,".partial-"+UUID.randomUUID());
                 if(!staging.mkdir())throw new IOException("Could not prepare private storage");
                 JSONObject manifest=new JSONObject();manifest.put("name",name);
+                if(discourseInput!=null)manifest.put("source",OshoWorldDiscourse.ATTRIBUTION);
                 JSONArray tracks=new JSONArray();manifest.put("tracks",tracks);
                 Set<String> hashes=new HashSet<>();
                 int duplicateCount=selectionDuplicates;
@@ -240,7 +275,7 @@ final class OfflineCollections {
                     Uri uri=Uri.parse(item.track.uri);
                     long copied=0;
                     if(item.bytes>=0&&!CollectionMath.fits(context.getFilesDir().getUsableSpace(),item.bytes))throw new IOException("Not enough available storage");
-                    try(InputStream in=context.getContentResolver().openInputStream(uri);
+                    try(InputStream in=discourseInput==null?context.getContentResolver().openInputStream(uri):discourseInput.open(item.track.uri);
                         FileOutputStream out=new FileOutputStream(output)){
                         if(in==null)throw new IOException("Selected audio is unavailable");
                         int n;
@@ -260,8 +295,8 @@ final class OfflineCollections {
                         duplicateCount++;
                         if(!output.delete())throw new IOException("Could not remove temporary duplicate file");
                     }else{
-                        String mime="audio/*";
-                        try{String type=context.getContentResolver().getType(uri);if(type!=null&&type.startsWith("audio/"))mime=type;}catch(Exception ignored){}
+                        String mime=discourseInput==null?"audio/*":"audio/mpeg";
+                        if(discourseInput==null)try{String type=context.getContentResolver().getType(uri);if(type!=null&&type.startsWith("audio/"))mime=type;}catch(Exception ignored){}
                         JSONObject entry=new JSONObject();entry.put("id",trackId);entry.put("name",item.track.name==null?"Audio":item.track.name);
                         entry.put("size",copied);entry.put("mime",mime);tracks.put(entry);
                     }
@@ -289,7 +324,8 @@ final class OfflineCollections {
                 if(message==null||message.length()>120||!Arrays.asList("Could not create private storage","Offline collection unavailable",
                     "Not enough available storage","Could not prepare private storage","Selected audio is unavailable","Storage is full",
                     "An audio file is empty","An audio file changed during import; select it again","Could not remove temporary duplicate file",
-                    "Could not finalize offline collection").contains(message))
+                    "Could not finalize offline collection","Discourse download failed","Expected an MP3 discourse",
+                    "Unexpected discourse file size","Incomplete discourse download","Discourse exceeds expected size").contains(message))
                     message="Offline import failed; check the source and available storage";
                 String error=message;
                 if(cancelled)main.post(listener::onCancelled);else main.post(()->listener.onError(error));

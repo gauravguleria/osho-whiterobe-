@@ -42,3 +42,18 @@ The release workflow checks signing certificate continuity and publishes the APK
 and its SHA-256 checksum. Debug builds have a separate application ID.
 
 This is an initial implementation, not an independent security audit.
+
+### OshoWorld spoken discourses
+
+The discourse browser requests only public English and Hindi listings from
+`https://oshoworld.com`. The official [Discourse page](https://oshoworld.com/audio)
+advertises free spoken-audio downloads. The live public [sample series](https://oshoworld.com/a-bird-on-the-wing-01-11)
+confirmed its page metadata includes `pageData.categoryData`, `listData` and
+`total`, with episode files under `/wp-content/uploads/newAudios/`. No recording was
+fetched during verification. The server's catalogue pagination and media transfer
+still require real-device verification.
+
+A download begins only after selection and confirmation. The app accepts
+MP3 paths returned by spoken-discourse series metadata under the verified path,
+uses HTTPS on the exact host without redirects, and checks MIME and length.
+Downloaded audio is stored in private offline collections with source attribution.

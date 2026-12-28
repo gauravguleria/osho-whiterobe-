@@ -604,9 +604,13 @@ final class UiText {
         HINDI.put("Add from meditation","ध्यान से जोड़ें");
         RUSSIAN.put("Add from meditation","Добавить из медитации");
         HINDI.put("Saved offline series","सहेजी गई ऑफ़लाइन श्रृंखलाएँ");
-        RUSSIAN.put("Saved offline series","Сохранённые серии");
+        RUSSIAN.put("Saved offline series","Серии офлайн");
         HINDI.put("No saved offline series","कोई सहेजी गई ऑफ़लाइन श्रृंखला नहीं");
         RUSSIAN.put("No saved offline series","Нет сохранённых серий");
+        HINDI.put("Add series","श्रृंखला जोड़ें");
+        RUSSIAN.put("Add series","Добавить серию");
+        HINDI.put("Saved series","सहेजी गई श्रृंखलाएँ");
+        RUSSIAN.put("Saved series","Сохранённые серии");
     }
     static int languageIndex(String language){for(int i=0;i<LANGUAGE_CODES.length;i++)if(LANGUAGE_CODES[i].equals(language))return i;return 0;}
     static String supported(String language){return LANGUAGE_CODES[languageIndex(language)];}

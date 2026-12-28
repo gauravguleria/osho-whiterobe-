@@ -108,33 +108,52 @@ public final class DiscourseLibraryActivity extends Activity {
             add(c,action("Return to player",true,()->{selected=PlaybackService.standaloneSeriesId;page=Math.max(0,PlaybackService.visibleTrack)/PAGE_SIZE;render();}),8);
         }
         add(content,text(tr("Listen anytime. Your progress is separate from White Robe meditation."),15,palette.muted,body),8);
-        LinearLayout actions=horizontal();rowButton(actions,action("Add folder",true,()->pick(true)));rowButton(actions,action("Add file",false,()->pick(false)));add(content,actions,12);
-        if(!configuredSources().isEmpty())add(content,action("Add from meditation",false,this::chooseConfiguredSource),8);
-        add(content,action("Saved offline series",false,this::chooseSavedOffline),8);
-        add(content,action("Browse discourses on OshoWorld",false,this::openSource),8);
         List<DiscourseLibrary.Series> series=library.list();
-        if(series.isEmpty()){add(content,text(tr("No discourse series yet"),16,palette.muted,bold),24);return;}
+        if(series.isEmpty()){
+            add(content,text(tr("No discourse series yet"),16,palette.muted,bold),24);
+            add(content,action("Add series",true,this::showAddSeries),12);return;
+        }
         String last=library.lastSeries();
         // Most recently listened series is a one-tap continuation target.
         for(DiscourseLibrary.Series s:series)if(s.id.equals(last)){seriesCard(s,true);break;}
+        LinearLayout header=horizontal();
+        boolean hasOther=false;
+        for(DiscourseLibrary.Series s:series)if(!s.id.equals(last)){hasOther=true;break;}
+        TextView saved=text(hasOther?tr("Saved series"):"",17,palette.text,bold);
+        header.addView(saved,new LinearLayout.LayoutParams(0,-2,1));
+        Button addSeries=action("Add series",false,this::showAddSeries);header.addView(addSeries,new LinearLayout.LayoutParams(-2,-2));
+        add(content,header,16);
         for(DiscourseLibrary.Series s:series)if(!s.id.equals(last))seriesCard(s,false);
+    }
+    private void showAddSeries(){
+        if(loading)return;
+        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+        java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
+        labels.add(tr("Add folder"));actions.add(()->pick(true));
+        labels.add(tr("Add file"));actions.add(()->pick(false));
+        if(!configuredSources().isEmpty()){labels.add(tr("Add from meditation"));actions.add(this::chooseConfiguredSource);}
+        labels.add(tr("Saved offline series"));actions.add(this::chooseSavedOffline);
+        labels.add(tr("Browse discourses on OshoWorld"));actions.add(this::openSource);
+        new AlertDialog.Builder(this).setTitle(tr("Add series")).setItems(labels.toArray(new String[0]),(d,w)->actions.get(w).run()).setNegativeButton(tr("Cancel"),null).show();
     }
     private void seriesCard(DiscourseLibrary.Series s,boolean recent){
         LinearLayout c=card();
         if(recent)add(c,text(tr("Continue listening"),13,palette.primary,bold),0);
         add(c,text(s.title,19,palette.text,headline),0);
         add(c,text(summary(s),14,palette.muted,body),4);
+        String resumeLabel="";
         if(!s.tracks.isEmpty()){
             int index=library.preferredIndex(s);Store.Track t=s.tracks.get(index);
             long offset=library.offset(s.id,t.uri);
-            if(offset>0)add(c,text(t.name+" · "+Rotation.clock(offset),13,palette.accent,body),4);
+            if(offset>0){resumeLabel=t.name+" · "+Rotation.clock(offset);add(c,text(resumeLabel,13,palette.accent,body),4);}
         }
         boolean complete=library.completedCount(s)==s.tracks.size()&&!s.tracks.isEmpty();
         if(recent&&!PlaybackService.active&&!s.tracks.isEmpty()){
             Button go=action(complete?"Play again":"Continue listening",true,()->{selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;start(s,library.preferredIndex(s));});
             go.setEnabled(!loading&&startingAt==0);add(c,go,8);
         }
-        add(c,action("Open series",false,()->{selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;render();}),8);
+        if(recent)add(c,action("Open series",false,()->{selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;render();}),8);
+        else {add(c,text(tr("Open series")+" ›",13,palette.primary,bold),8);c.setMinimumHeight(dp(64));c.setClickable(true);c.setFocusable(true);c.setOnClickListener(v->{selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;render();});c.setContentDescription(tr("Open series")+" · "+s.title+" · "+summary(s)+(resumeLabel.isEmpty()?"":" · "+resumeLabel));}
     }
     private String summary(DiscourseLibrary.Series s){
         return library.completedCount(s)+" / "+s.tracks.size()+" "+tr("Completed");

@@ -65,18 +65,23 @@ public final class MainActivity extends Activity {
         }
         store.prefs.edit().putBoolean("wizardOrderV2",true).apply();
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-        applySystemBarAppearance();
-        render();handler.post(refresh);
+        // The window decor must exist before querying its insets controller.
+        render();applySystemBarAppearance();handler.post(refresh);
         long day=System.currentTimeMillis()/86400000L;
         if(config.optBoolean("autoCheck",true)&&store.prefs.getLong("lastCheckDay",-1)!=day&&!PlaybackService.active){
             store.prefs.edit().putLong("lastCheckDay",day).apply();updater.check(true);
         }
     }
     private void applySystemBarAppearance(){
+        // getDecorView initializes the decor safely. View.getWindowInsetsController
+        // may return null until attachment; the legacy flags cover that interval.
+        View decor=getWindow().getDecorView();
+        int legacyMask=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        decor.setSystemUiVisibility((decor.getSystemUiVisibility()&~legacyMask)|(dark?0:legacyMask));
         if(Build.VERSION.SDK_INT>=30){
-            android.view.WindowInsetsController controller=getWindow().getInsetsController();
+            android.view.WindowInsetsController controller=decor.getWindowInsetsController();
             if(controller!=null){int mask=android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;controller.setSystemBarsAppearance(dark?0:mask,mask);}
-        }else getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)applySystemBarAppearance();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",tab);out.putBoolean("editing",editingManual);if(editingManual&&manualDraft!=null){out.putString("manualDraft",manualDraft.toString());out.putString("draftDate",draftDate);}out.putInt("pickStage",pickStage);out.putInt("pickIndex",pickIndex);out.putBoolean("pickClosing",pickClosing);out.putBoolean("pickManual",pickManual);out.putInt("stageDetail",stageDetail);out.putInt("wizardStep",wizardStep);}

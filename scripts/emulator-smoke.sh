@@ -81,4 +81,6 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb install -g app/build/outputs/apk/debug/app-debug.apk
+bash gradlew :app:assembleDebugAndroidTest
+adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 python3 tests/device-smoke.py

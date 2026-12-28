@@ -5,6 +5,11 @@ This project is not affiliated with Osho organizations. Audio is not bundled; us
 
 ## Features
 
+- Dedicated Discourses listening library: import local files or series, resume a talk, track completed recordings separately from meditation, and reuse saved discourse sources.
+- Stage-specific Download options for Gathering, Celebration and Discourses: preview selected local files, available storage, save offline, pause/resume/cancel, and reuse completed offline collections. OshoWorld offers free spoken-discourse downloads via its public website; use that official download flow and import local files. White Robe is independent, does not host the recordings, and does not claim ownership. Direct in-app music/remote bulk downloads are not enabled.
+- Offline collection copies are private to the app. In-progress copying is not resumable after an app/process restart or configuration change; completed collections survive restart. Originals are never modified or deleted.
+
+
 - Guided first-run setup: choose English, Hindi or Russian, celebration, discourse, closing categories and optional gathering music. Each step can be skipped.
 - Simplified Library with green stage switches in chronological order, visible reorder/remove controls, a compact Home playlist, icon navigation and advanced options on demand.
 - Three bundled, credited historic portraits, a language dropdown, folder-only first-run setup, and optional individual files in Library.

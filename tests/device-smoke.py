@@ -2,9 +2,7 @@
 """Clean-emulator smoke test. Only the debug app's data is reset; no external media."""
 import io
 import json
-import re
 import subprocess
-import time
 import wave
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -21,35 +19,14 @@ def shell(*args):
     return adb("shell", *args).decode(errors="replace").strip()
 
 
-def find(label, *, prefix=False, timeout=35):
-    deadline = time.monotonic() + timeout
-    last = ""
-    while time.monotonic() < deadline:
-        try:
-            # A failed dump can leave an old hierarchy behind. Never tap stale bounds.
-            remote = "/sdcard/white-robe-smoke.xml"
-            shell("rm", "-f", remote)
-            result = shell("uiautomator", "dump", remote)
-            if "dumped to" not in result:
-                time.sleep(0.5)
-                continue
-            last = shell("cat", remote)
-            for n in ET.fromstring(last).iter("node"):
-                text = n.get("text", "")
-                if (text.startswith(label) if prefix else text == label) and n.get("enabled") == "true":
-                    bounds = list(map(int, re.findall(r"\d+", n.get("bounds", ""))))
-                    if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
-                        return bounds
-        except (subprocess.SubprocessError, ET.ParseError):
-            pass
-        time.sleep(0.5)
-    raise AssertionError(f"Missing UI label {label!r}. Last hierarchy: {last[-3000:]}")
-
-
-def tap(label, *, prefix=False):
-    x1, y1, x2, y2 = find(label, prefix=prefix)
-    shell("input", "tap", str((x1 + x2)//2), str((y1+y2)//2))
-    time.sleep(0.4)
+def run_phase(phase):
+    component = PACKAGE + ".test/in.whiterobe.meditation.SmokeInstrumentation"
+    result = subprocess.run(
+        ["adb", "shell", "am", "instrument", "-w", "-e", "phase", phase, component],
+        capture_output=True, text=True, timeout=300)
+    print(result.stdout, result.stderr, flush=True)
+    assert result.returncode == 0 and f"SMOKE_PHASE_PASSED {phase}" in result.stdout, (
+        f"Instrumentation failed: {phase}")
 
 
 def fixture():
@@ -87,24 +64,9 @@ def main():
     shell("pm", "clear", PACKAGE)
     shell("pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     fixture()
-    shell("am", "start", "-n", f"{PACKAGE}/in.whiterobe.meditation.MainActivity")
-    tap("Skip setup")
-    tap("Discourses")
-    find("No discourse series yet")
-    tap("Add series")
-    tap("Saved offline series")
-    tap("Smoke series", prefix=True)
-    find("0 / 2 Completed")
     original = preferences()
     original_cursors = {k: v for k, v in original.items() if k and k.startswith("cursor:")}
-    tap("Play")
-    find("Pause")
-    find("Playing")
-    time.sleep(2)
-    tap("Pause")
-    find("Resume")
-    tap("Stop")
-    find("Resume")
+    run_phase("initial")
     saved = preferences()
     positions = {k: int(v) for k, v in saved.items()
                  if k and k.startswith("listen:track:") and k.endswith(":position")}
@@ -114,15 +76,7 @@ def main():
     assert saved.get("history", "[]") == original.get("history", "[]"), "Meditation history changed"
     # Force-stop and relaunch: bookmarks must persist across process death.
     shell("am", "force-stop", PACKAGE)
-    shell("am", "start", "-n", f"{PACKAGE}/in.whiterobe.meditation.MainActivity")
-    tap("Discourses")
-    find("Smoke series")
-    tap("Resume")
-    find("Pause")
-    find("Playing")
-    time.sleep(2)
-    tap("Stop")
-    find("Resume")
+    run_phase("resume")
     after = preferences()
     assert all(int(after.get(k, "0")) > v for k, v in positions.items()), "Cold resume did not advance the bookmark"
     assert after.get("history", "[]") == original.get("history", "[]"), "Meditation history changed"

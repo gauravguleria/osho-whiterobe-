@@ -35,12 +35,10 @@ credentials, audio files, personal information or full private file paths.
 Storage Access Framework grants read access only to chosen documents.
 No broad storage permission, analytics, server account or audio upload.
 Local history is separate from bounded, redacted diagnostics; export is voluntary.
-Cleartext network is disabled; the only in-app network operations are
-release checks/downloads. Updates use an exact official repository and asset
-name, HTTPS with a bounded redirect allowlist, the GitHub asset SHA-256 digest,
-package/version checks, matching Android signing certificates, and the Android
-package installer. Debug builds have a separate application ID and do not
-self-update. Users must approve Android installations. No arbitrary remote code
-is executed. No updater is guaranteed secure against a compromised signing key.
+Cleartext network is disabled. The app requests release metadata from a fixed
+GitHub HTTPS API endpoint with redirects disabled. The update notification can
+open the official GitHub release page only after the user selects **View release**.
+The release workflow checks signing certificate continuity and publishes the APK
+and its SHA-256 checksum. Debug builds have a separate application ID.
 
 This is an initial implementation, not an independent security audit.

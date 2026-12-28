@@ -30,8 +30,8 @@ This project is not affiliated with Osho organizations. Audio is not bundled; us
 - Foreground Android playback service, lock-screen notification controls,
   pause/resume/skip/stop, an interactive track-position slider and a 15-second rewind. Seeking saves the actual discourse cursor without consuming the configured listening-time budget. Audio focus loss or headphone connection loss pauses.
 - Dark gold interface with an included, credited Osho portrait and a user-selected portrait option.
-- Check for updates, optional automatic daily check on app launch, verified
-  signed release download/install with Android user confirmation.
+- Check for updates, with an optional daily check on app launch. Open the
+  official GitHub release page to view the signed release.
 
 ## Getting started
 
@@ -96,8 +96,9 @@ migrate automatically. Subsequent signed updates retain official app data.
 Update both versionCode and versionName in app/build.gradle, ensure CI passes,
 then push the intentional version bump to main (or run Actions → Publish signed Android release manually). The release preflight rejects existing/downgraded versions and non-increasing version codes. This builds,
 verifies and publishes the signed APK as an official release with its SHA-256.
-The app checks the official GitHub release asset digest and signing certificate
-before handing the APK to Android's installer. Installation requires user approval.
+The app checks release metadata from the official GitHub repository. Selecting
+**View release** opens its official release page in your browser. GitHub publishes
+the signed APK and its SHA-256 checksum there.
 
 ## QA checklist (physical phone)
 
@@ -113,8 +114,8 @@ before handing the APK to Android's installer. Installation requires user approv
 - Notification controls, Bluetooth/headphone disconnect, screen lock,
   incoming calls, app relaunch, missing permissions.
 - Diagnostics remain bounded, omit file names and paths, and export successfully.
-- Signed upgrade preserves progress; tampered assets, wrong signer,
-  wrong package and downgrade are rejected.
+- Check for updates opens the official release page only after confirmation.
+  A signed upgrade from the official release preserves progress.
 - Test Android 8, Android 13 and Android 15+ including notification permission.
 
 See [SECURITY.md](SECURITY.md) for repository configuration and safe release practice.

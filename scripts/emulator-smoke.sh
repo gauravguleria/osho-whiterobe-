@@ -7,6 +7,16 @@ if [[ ! -f "$test_apk" ]]; then
   exit 1
 fi
 sdk="${ANDROID_HOME:?Android SDK is required}"
+app_apk=app/build/outputs/apk/debug/app-debug.apk
+manifest=$("$sdk/build-tools/35.0.0/aapt" dump xmltree "$app_apk" AndroidManifest.xml)
+if grep -Eq 'android\.permission\.REQUEST_INSTALL_PACKAGES|in\.whiterobe\.meditation\.UpdateProvider|in\.whiterobe\.meditation\.debug\.updates' <<< "$manifest"; then
+  echo 'The APK must not declare an installer permission or provider.' >&2
+  exit 1
+fi
+if ! grep -Fq 'in.whiterobe.meditation.ManagedAudioProvider' <<< "$manifest"; then
+  echo 'The APK must declare the offline audio provider.' >&2
+  exit 1
+fi
 manager="$(command -v sdkmanager)"
 avdmanager="$(command -v avdmanager)"
 image="system-images;android-35;google_apis;x86_64"
@@ -85,6 +95,6 @@ adb shell input keyevent 82
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
-adb install -g app/build/outputs/apk/debug/app-debug.apk
+adb install -g "$app_apk"
 adb install -g "$test_apk"
 python3 tests/device-smoke.py

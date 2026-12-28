@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+if [[ ! -f "$test_apk" ]]; then
+  echo "Instrumentation APK missing: $test_apk" >&2
+  exit 1
+fi
 sdk="${ANDROID_HOME:?Android SDK is required}"
 manager="$(command -v sdkmanager)"
 avdmanager="$(command -v avdmanager)"
@@ -81,6 +86,5 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb install -g app/build/outputs/apk/debug/app-debug.apk
-bash gradlew :app:assembleDebugAndroidTest
-adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb install -g "$test_apk"
 python3 tests/device-smoke.py

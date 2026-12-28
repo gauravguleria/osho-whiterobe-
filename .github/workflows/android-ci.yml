@@ -21,7 +21,12 @@ jobs:
       - name: Test rotation and version logic
         run: bash tests/run.sh
       - name: Build and Android lint
-        run: bash scripts/gradle-ci.sh :app:assembleDebug :app:lintDebug
+        run: |
+          tasks=(:app:assembleDebug :app:lintDebug)
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            tasks+=(:app:assembleDebugAndroidTest)
+          fi
+          bash scripts/gradle-ci.sh "${tasks[@]}"
       - name: Print full lint diagnostics on failure
         if: failure()
         run: |

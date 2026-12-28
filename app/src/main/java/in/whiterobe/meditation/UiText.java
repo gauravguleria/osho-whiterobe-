@@ -6,7 +6,7 @@ import java.util.Map;
 /** Localized labels for the setup and everyday controls. File names are never translated. */
 final class UiText {
     static final String[] LANGUAGE_CODES={"en","hi","ru"};
-    static final String[] LANGUAGE_NAMES={"English","हिन्दी","Русский"};
+    static final String[] LANGUAGE_NAMES={"English","हिन्दी","Русский (Russian)"};
     private static final Map<String,String> HINDI=new HashMap<>(),RUSSIAN=new HashMap<>();
     static {
         String[][] pairs={
@@ -100,6 +100,8 @@ final class UiText {
         HINDI.put("Portrait of Osho","ओशो का चित्र");
         HINDI.put("Choose built-in portrait","ऐप का चित्र चुनें");
         HINDI.put("Photo sources","चित्र के स्रोत");
+        HINDI.put("Show background portrait","पृष्ठभूमि में ओशो का चित्र दिखाएँ");
+        RUSSIAN.put("Show background portrait","Показывать портрет на фоне");
         HINDI.put("Default portrait restored","डिफ़ॉल्ट चित्र वापस आया");
         HINDI.put("You can continue and choose a folder later.","आप आगे बढ़कर फ़ोल्डर बाद में चुन सकते हैं।");
         HINDI.put("Storage error","संग्रहण त्रुटि");

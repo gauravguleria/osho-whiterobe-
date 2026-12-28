@@ -85,6 +85,12 @@ final class OfflineCollections {
     }
 
     /** Call off UI thread; lists intact, published collections, even if no source row points to them yet. */
+    static List<Saved> listAll(Context context){
+        List<Saved> saved=new ArrayList<>();
+        for(String category:CATEGORIES)saved.addAll(list(context,category));
+        saved.sort((first,second)->Rotation.compareNames(first.name,second.name));
+        return saved;
+    }
     static List<Saved> list(Context c,String category){
         if(!allowed(category))throw new IllegalArgumentException("Invalid category");
         ArrayList<Saved> saved=new ArrayList<>();

@@ -66,7 +66,7 @@ final class Store {
         if(cancel!=null)cancel.throwIfCanceled();
         List<Track> result=new ArrayList<>();
         Uri uri=Uri.parse(folder);if(!"content".equals(uri.getScheme()))throw new IllegalArgumentException("Invalid folder");
-        scan(uri,DocumentsContract.getTreeDocumentId(uri),"",result,0,new HashSet<>(),cancel);
+        scan(uri,AudioFolderBrowser.documentId(uri),"",result,0,new HashSet<>(),cancel);
         if(cancel!=null)cancel.throwIfCanceled();
         result.sort((a,b)->{int cmp=Rotation.compareNames(a.name,b.name);return cmp==0?a.uri.compareTo(b.uri):cmp;});
         if(cancel!=null)cancel.throwIfCanceled();

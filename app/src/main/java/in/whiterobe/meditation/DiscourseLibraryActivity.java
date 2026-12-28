@@ -12,7 +12,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.provider.DocumentsContract;
 import android.view.View;
 import android.widget.*;
 import java.util.List;
@@ -110,11 +109,11 @@ public final class DiscourseLibraryActivity extends Activity {
             add(c,action("Return to player",true,()->{selected=PlaybackService.standaloneSeriesId;page=Math.max(0,PlaybackService.visibleTrack)/PAGE_SIZE;render();}),8);
         }
         add(content,text(tr("Listen anytime. Your progress is separate from White Robe meditation."),15,palette.muted,body),8);
+        addSourceActions();
         List<DiscourseLibrary.Series> series=library.list();
         if(series.isEmpty()){
             add(content,text(tr("No discourse series yet"),16,palette.muted,bold),24);
-            add(content,action("Add series",true,this::showAddSeries),12);
-            add(content,action("Browse discourses on OshoWorld",false,this::openSource),8);return;
+            return;
         }
         String last=ownPlayback()?PlaybackService.standaloneSeriesId:library.lastSeries();
         // Most recently listened series is a one-tap continuation target.
@@ -124,20 +123,17 @@ public final class DiscourseLibraryActivity extends Activity {
         for(DiscourseLibrary.Series s:series)if(!s.id.equals(last)){hasOther=true;break;}
         TextView saved=text(hasOther?tr("Saved series"):"",17,palette.text,bold);
         header.addView(saved,new LinearLayout.LayoutParams(0,-2,1));
-        Button addSeries=action("Add series",false,this::showAddSeries);header.addView(addSeries,new LinearLayout.LayoutParams(-2,-2));
         add(content,header,16);
         for(DiscourseLibrary.Series s:series)if(!s.id.equals(last))seriesCard(s,false);
     }
-    private void showAddSeries(){
+    private void addSourceActions(){
         if(loading)return;
-        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
-        java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
-        labels.add(tr("Add folder"));actions.add(()->pick(true));
-        labels.add(tr("Add file"));actions.add(()->pick(false));
-        if(!configuredSources().isEmpty()){labels.add(tr("Add from meditation"));actions.add(this::chooseConfiguredSource);}
-        labels.add(tr("Saved offline series"));actions.add(this::chooseSavedOffline);
-        labels.add(tr("Browse discourses on OshoWorld"));actions.add(this::openSource);
-        new AlertDialog.Builder(this).setTitle(tr("Add series")).setItems(labels.toArray(new String[0]),(d,w)->actions.get(w).run()).setNegativeButton(tr("Cancel"),null).show();
+        add(content,action("Add folder",true,()->pick(true)),12);
+        add(content,action("Add file",false,()->pick(false)),4);
+        add(content,action("Browse catalogue",false,()->new AudioCatalogue(this,2,this::tr,
+                this::chooseSavedOffline,()->pick(true),null).show()),4);
+        add(content,action("Saved offline series",false,this::chooseSavedOffline),4);
+        if(!configuredSources().isEmpty())add(content,action("Add from meditation",false,this::chooseConfiguredSource),4);
     }
     private String ordinal(DiscourseLibrary.Series s,int index){
         return tr("Talk")+" "+(index+1)+" / "+s.tracks.size();
@@ -323,9 +319,51 @@ public final class DiscourseLibraryActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(result!=RESULT_OK||data==null||data.getData()==null||(request!=FOLDER&&request!=FILE))return;
         Uri uri=data.getData();
+        if(!"content".equals(uri.getScheme())||(data.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0)return;
+        if(request==FOLDER){
+            new AudioFolderBrowser(this,uri,this::tr,folders->{
+                if(isFinishing()||isDestroyed())return;
+                try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+                catch(Exception ex){error("Folder unreadable. Choose it again.");return;}
+                loadSelectedFolders(folders);
+            }).show();
+            return;
+        }
         try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
-        catch(Exception ex){error("Folder unreadable. Choose it again.");return;}
-        load(uri,request==FOLDER);
+        catch(Exception ex){error("Could not access document");return;}
+        load(uri,false);
+    }
+    private void loadSelectedFolders(List<Uri> folders){
+        if(loading||folders.isEmpty())return;
+        if(folders.size()==1){load(folders.get(0),true);return;}
+        loading=true;render();
+        new Thread(()->{
+            List<Uri> readable=new ArrayList<>();
+            List<List<Store.Track>> recordings=new ArrayList<>();
+            List<String> names=new ArrayList<>();
+            for(Uri folder:folders){
+                try{
+                    List<Store.Track> tracks=store.tracks(folder.toString());
+                    if(tracks.isEmpty())continue;
+                    names.add(store.label(AudioFolderBrowser.document(folder)));
+                    readable.add(folder);
+                    recordings.add(tracks);
+                }catch(Exception ignored){}
+            }
+            runOnUiThread(()->{
+                loading=false;if(isFinishing()||isDestroyed())return;
+                int count=0;
+                for(int i=0;i<readable.size();i++){
+                    String uri=readable.get(i).toString();
+                    DiscourseLibrary.Series old=library.findUri(uri);
+                    if(old!=null&&ownPlayback()&&old.id.equals(PlaybackService.standaloneSeriesId)){count++;continue;}
+                    try{library.upsert(uri,names.get(i),true,recordings.get(i));count++;}
+                    catch(Exception ignored){}
+                }
+                render();
+                if(count<folders.size())error("Some folders could not be added. Check that they contain readable audio.");
+            });
+        },"discourse-folders-scan").start();
     }
     private void load(Uri uri,boolean folder){
         if(loading)return;DiscourseLibrary.Series old=library.findUri(uri.toString());
@@ -336,7 +374,7 @@ public final class DiscourseLibraryActivity extends Activity {
                 String name;List<Store.Track> tracks;
                 if(folder){
                     tracks=store.tracks(uri.toString());
-                    name=store.label(DocumentsContract.buildDocumentUriUsingTree(uri,DocumentsContract.getTreeDocumentId(uri)));
+                    name=store.label(AudioFolderBrowser.document(uri));
                 }else{name=store.label(uri);org.json.JSONObject row=Store.row(true,0);Store.put(row,"file",uri.toString());Store.put(row,"fileName",name);tracks=store.source(row);}
                 if(tracks.isEmpty())throw new IllegalArgumentException("empty");
                 runOnUiThread(()->{loading=false;if(isDestroyed()||isFinishing())return;
@@ -370,7 +408,7 @@ public final class DiscourseLibraryActivity extends Activity {
     private void chooseSavedOffline(){
         if(loading)return;loading=true;render();
         new Thread(()->{
-            List<OfflineCollections.Saved> saved=OfflineCollections.list(getApplicationContext(),"discourses");
+            List<OfflineCollections.Saved> saved=OfflineCollections.listAll(getApplicationContext());
             runOnUiThread(()->{
                 loading=false;if(isFinishing()||isDestroyed())return;render();
                 if(saved.isEmpty()){error("No saved offline series");return;}
@@ -381,14 +419,6 @@ public final class DiscourseLibraryActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle(tr("Saved offline series")).setItems(labels,(d,index)->load(saved.get(index).treeUri,true)).setNegativeButton(tr("Cancel"),null).show();
             });
         },"offline-discourse-list").start();
-    }
-    private void openSource(){
-        new AlertDialog.Builder(this).setTitle(tr("Osho World"))
-            .setMessage(tr("Free discourses are available on the official site. Download there, then add your local folder or file here."))
-            .setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Open OshoWorld"),(d,w)->{
-                try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://oshoworld.com/audio")));}
-                catch(Exception ex){error("Unable to open link");}
-            }).show();
     }
     private void error(String text){if(!isFinishing()&&!isDestroyed())new AlertDialog.Builder(this).setMessage(tr(text)).setPositiveButton(tr("OK"),null).show();}
 }

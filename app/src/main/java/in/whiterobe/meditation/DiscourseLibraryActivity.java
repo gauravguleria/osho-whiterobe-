@@ -130,7 +130,7 @@ public final class DiscourseLibraryActivity extends Activity {
         if(loading)return;
         add(content,action("Add folder",true,()->pick(true)),12);
         add(content,action("Add file",false,()->pick(false)),4);
-        add(content,action("Browse catalogue",false,()->new AudioCatalogue(this,2,this::tr).show()),4);
+        add(content,action("Browse catalogue",false,()->new OshoDiscourseBrowser(this,this::tr).show()),4);
         add(content,action("Saved offline series",false,this::chooseSavedOffline),4);
         if(!configuredSources().isEmpty())add(content,action("Add from meditation",false,this::chooseConfiguredSource),4);
     }
@@ -413,7 +413,7 @@ public final class DiscourseLibraryActivity extends Activity {
                 if(saved.isEmpty()){error("No saved offline series");return;}
                 String[] labels=new String[saved.size()];
                 for(int i=0;i<saved.size();i++){
-                    OfflineCollections.Saved entry=saved.get(i);labels[i]=entry.name+" · "+entry.files+" · "+android.text.format.Formatter.formatFileSize(this,entry.bytes);
+                    OfflineCollections.Saved entry=saved.get(i);labels[i]=entry.displayName()+" · "+entry.files+" · "+android.text.format.Formatter.formatFileSize(this,entry.bytes);
                 }
                 new AlertDialog.Builder(this).setTitle(tr("Saved offline series")).setItems(labels,(d,index)->load(saved.get(index).treeUri,true)).setNegativeButton(tr("Cancel"),null).show();
             });

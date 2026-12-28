@@ -21,12 +21,6 @@ final class AudioCatalogue {
                 "Keertan Taru Ma · 9"}}
     };
 
-    private static final String[][] DISCOURSES = {
-        {"English", "A Bird on the Wing · 11", "A Sudden Clash of Thunder · 10",
-                "Ah This · 8", "Ancient Music In The Pines · 9"},
-        {"Hindi", "Adhyatam Upanishad · 17", "Agyat Ki Aur · 7", "Amrit Dwar · 6", "Amrit Ki Disha · 8"}
-    };
-
     private final Activity activity;
     private final Function<String, String> translate;
     private final String[][] groups;
@@ -34,7 +28,7 @@ final class AudioCatalogue {
     AudioCatalogue(Activity activity, int stage, Function<String, String> translate) {
         this.activity = activity;
         this.translate = translate;
-        groups = stage == 2 ? DISCOURSES : MUSIC[stage];
+        groups = MUSIC[stage];
     }
 
     void show() {

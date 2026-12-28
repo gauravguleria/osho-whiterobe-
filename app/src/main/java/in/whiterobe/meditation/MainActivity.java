@@ -927,7 +927,8 @@ public final class MainActivity extends Activity {
             saveEdit();store.log("INFO","Audio source selected");render();
     }
     private void browseCatalogue(int stage){
-        new AudioCatalogue(this,stage,this::tr).show();
+        if(stage==2)new OshoDiscourseBrowser(this,this::tr).show();
+        else new AudioCatalogue(this,stage,this::tr).show();
     }
     private void selectFolders(Uri tree){
         int stage=pickStage,generation=renderId;
@@ -975,7 +976,7 @@ public final class MainActivity extends Activity {
             List<OfflineCollections.Saved> saved=OfflineCollections.listAll(this);
             runOnUiThread(()->{if(isDestroyed()||isFinishing()||generation!=renderId)return;
                 if(saved.isEmpty()){alert("Saved offline collections","No saved collections");return;}
-                String[] labels=new String[saved.size()];for(int i=0;i<labels.length;i++){OfflineCollections.Saved c=saved.get(i);labels[i]=c.name+" · "+c.files+" · "+formatBytes(c.bytes);}
+                String[] labels=new String[saved.size()];for(int i=0;i<labels.length;i++){OfflineCollections.Saved c=saved.get(i);labels[i]=c.displayName()+" · "+c.files+" · "+formatBytes(c.bytes);}
                 new AlertDialog.Builder(this).setTitle(tr("Saved offline collections")).setItems(labels,(d,w)->{
                     if(generation!=renderId||manualPick!=editingManual)return;
                     pickStage=stage;pickIndex=index;pickManual=manualPick;pickClosing=false;

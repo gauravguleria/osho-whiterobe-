@@ -1,15 +1,19 @@
 package in.whiterobe.meditation;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.CancellationSignal;
+import android.os.OperationCanceledException;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,6 +25,8 @@ import java.util.concurrent.Executors;
 final class OfflineCollections {
     private static final String[] CATEGORIES={"gathering","celebration","discourses"};
     private static final ExecutorService WORKER=Executors.newSingleThreadExecutor();
+    private static final Object OPERATIONS=new Object();
+    private static int activeJobs=0;
     private static final int MAX_TRACKS=10000;
     private static final long STALE_AGE=24L*60*60*1000;
 
@@ -57,6 +63,11 @@ final class OfflineCollections {
             this.unknownCount=unknownCount;this.paused=paused;
         }
     }
+    enum RemovalResult { STARTED, IN_USE, PLAYBACK_ACTIVE, IMPORT_ACTIVE, FAILED }
+    interface RemovalListener {
+        /** Invoked on main after the detached files have been removed, or cleanup failed. */
+        void onRemoved(boolean reclaimed);
+    }
     interface Listener {
         void onProgress(Progress progress);
         void onComplete(Uri treeUri,int files,int duplicates);
@@ -77,7 +88,10 @@ final class OfflineCollections {
     static List<Saved> list(Context c,String category){
         if(!allowed(category))throw new IllegalArgumentException("Invalid category");
         ArrayList<Saved> saved=new ArrayList<>();
-        File[] folders=new File(root(c),category).listFiles();
+        File categoryDir=new File(root(c),category);
+        // Retry cleanup of copies already explicitly removed by the user.
+        WORKER.execute(()->cleanupDeleted(categoryDir));
+        File[] folders=categoryDir.listFiles();
         if(folders==null)return saved;
         for(File f:folders){
             if(!f.isDirectory()||!f.getName().matches("[a-f0-9]{64}"))continue;
@@ -99,28 +113,35 @@ final class OfflineCollections {
     }
 
     /** Call off UI thread; SAF metadata providers may be slow. */
-    static Preview preview(Context c,List<Store.Track> tracks){
+    static Preview preview(Context c,List<Store.Track> tracks){return preview(c,tracks,null);}
+    static Preview preview(Context c,List<Store.Track> tracks,CancellationSignal cancel){
         Map<String,Item> unique=new LinkedHashMap<>();
         for(Store.Track track:tracks){
+            if(cancel!=null)cancel.throwIfCanceled();
             if(track==null||track.uri==null||unique.containsKey(track.uri))continue;
             Uri uri=Uri.parse(track.uri);
             if(!"content".equals(uri.getScheme()))continue;
             if(unique.size()>=MAX_TRACKS)throw new IllegalArgumentException("Select a smaller collection");
             long bytes=-1,modified=-1;
-            try(Cursor cursor=c.getContentResolver().query(uri,new String[]{OpenableColumns.SIZE,Document.COLUMN_LAST_MODIFIED},null,null,null)){
+            try(Cursor cursor=c.getContentResolver().query(uri,new String[]{OpenableColumns.SIZE,Document.COLUMN_LAST_MODIFIED},null,null,null,cancel)){
                 if(cursor!=null&&cursor.moveToFirst()){
                     int size=cursor.getColumnIndex(OpenableColumns.SIZE),date=cursor.getColumnIndex(Document.COLUMN_LAST_MODIFIED);
                     if(size>=0&&!cursor.isNull(size))bytes=Math.max(-1,cursor.getLong(size));
                     if(date>=0&&!cursor.isNull(date))modified=Math.max(-1,cursor.getLong(date));
                 }
-            }catch(Exception ignored){
+            }catch(OperationCanceledException e){throw e;}
+            catch(Exception ignored){
+                if(cancel!=null)cancel.throwIfCanceled();
                 // Older/non-document SAF providers may not recognize last_modified.
-                try(Cursor cursor=c.getContentResolver().query(uri,new String[]{OpenableColumns.SIZE},null,null,null)){
+                try(Cursor cursor=c.getContentResolver().query(uri,new String[]{OpenableColumns.SIZE},null,null,null,cancel)){
                     if(cursor!=null&&cursor.moveToFirst()&&!cursor.isNull(0))bytes=Math.max(-1,cursor.getLong(0));
-                }catch(Exception ignoredSize){}
+                }catch(OperationCanceledException e){throw e;}
+                catch(Exception ignoredSize){}
             }
+            if(cancel!=null)cancel.throwIfCanceled();
             unique.put(track.uri,new Item(track,bytes,modified));
         }
+        if(cancel!=null)cancel.throwIfCanceled();
         return new Preview(new ArrayList<>(unique.values()),availableBytes(c));
     }
 
@@ -134,7 +155,11 @@ final class OfflineCollections {
         }
         if(unique.isEmpty()||unique.size()>MAX_TRACKS)throw new IllegalArgumentException("Select audio files");
         Job job=new Job(c.getApplicationContext(),category,name,new ArrayList<>(unique.values()),listener,selected.size()-unique.size());
-        WORKER.execute(job);
+        synchronized(OPERATIONS){
+            activeJobs++;
+            try{WORKER.execute(job);}
+            catch(RuntimeException e){activeJobs--;throw e;}
+        }
         return job;
     }
 
@@ -184,6 +209,7 @@ final class OfflineCollections {
                 File categoryDir=new File(root(context),category);
                 if(!categoryDir.isDirectory()&&!categoryDir.mkdirs())throw new IOException("Could not create private storage");
                 cleanupOldStaging(categoryDir);
+                cleanupDeleted(categoryDir);
                 String id=selectionId(category,items);
                 File destination=new File(categoryDir,id);
                 if(destination.isDirectory()){
@@ -267,9 +293,99 @@ final class OfflineCollections {
                     message="Offline import failed; check the source and available storage";
                 String error=message;
                 if(cancelled)main.post(listener::onCancelled);else main.post(()->listener.onError(error));
+            }finally{
+                synchronized(OPERATIONS){activeJobs--;}
             }
         }
     }
+
+    /** True for non-managed sources; for own URIs, verifies that source still exists. */
+    static boolean exists(Context c,Uri uri){
+        if(uri==null)return false;
+        if(!authority(c).equals(uri.getAuthority()))return true;
+        if(!"content".equals(uri.getScheme()))return false;
+        try{
+            ManagedAudioProvider.Path path=new ManagedAudioProvider.Path(uri);
+            File directory=path.directory(c);
+            if(!new File(directory,"manifest.json").isFile())return false;
+            return path.track==null||new File(directory,path.track+".audio").isFile();
+        }catch(Exception e){return false;}
+    }
+
+    /**
+     * Call from the main UI thread, after explicit confirmation. Reference checking and
+     * atomic detach must share the main thread with config/series changes and playback start.
+     * Files are reclaimed asynchronously. Never resolves/deletes an original content URI.
+     */
+    static RemovalResult remove(Context c,Uri uri,JSONObject manualDraft,RemovalListener listener){
+        if(Looper.myLooper()!=Looper.getMainLooper()||listener==null||uri==null||
+                !"content".equals(uri.getScheme())||!authority(c).equals(uri.getAuthority())||
+                uri.getPathSegments().size()!=2)return RemovalResult.FAILED;
+        final ManagedAudioProvider.Path path;
+        try{path=new ManagedAudioProvider.Path(uri);}
+        catch(Exception e){return RemovalResult.FAILED;}
+        synchronized(OPERATIONS){
+            if(PlaybackService.active)return RemovalResult.PLAYBACK_ACTIVE;
+            if(activeJobs!=0)return RemovalResult.IMPORT_ACTIVE;
+            // A malformed or unreadable configuration is not proof that it is safe to delete.
+            try{
+                if(referenced(c,path.rootId(),manualDraft))return RemovalResult.IN_USE;
+            }catch(Exception e){return RemovalResult.IN_USE;}
+            try{
+                File source=path.directory(c),parent=source.getParentFile();
+                File canonicalRoot=new File(c.getFilesDir().getCanonicalFile(),"offline_audio");
+                if(parent==null||!source.isDirectory()||
+                        !parent.getCanonicalFile().equals(new File(canonicalRoot,path.category))||
+                        !source.getCanonicalFile().equals(new File(parent.getCanonicalFile(),path.collection)))
+                    return RemovalResult.FAILED;
+                File detached=new File(parent,".deleted-"+UUID.randomUUID());
+                if(!source.renameTo(detached))return RemovalResult.FAILED;
+                Handler main=new Handler(Looper.getMainLooper());
+                try{WORKER.execute(()->{
+                    boolean reclaimed=removeOwnedTree(detached);
+                    main.post(()->listener.onRemoved(reclaimed));
+                });}catch(RuntimeException e){detached.renameTo(source);return RemovalResult.FAILED;}
+                return RemovalResult.STARTED;
+            }catch(IOException|SecurityException e){return RemovalResult.FAILED;}
+        }
+    }
+
+    private static boolean referenced(Context c,String rootId,JSONObject draft)throws Exception{
+        String authority=authority(c);
+        SharedPreferences prefs=new Store(c).prefs;
+        if(containsReference(draft,authority,rootId,0))return true;
+        // Profiles and disabled configured rows count too, preventing broken future sessions.
+        for(String key:new String[]{"config","profiles","listen:series","pendingPlan","pendingDiscoursePlan"})
+            if(prefReferences(prefs,key,authority,rootId))return true;
+        if(prefs.getBoolean("manual",false)&&Store.today().equals(prefs.getString("manualDate",""))&&
+                prefReferences(prefs,"manualConfig",authority,rootId))return true;
+        return false;
+    }
+
+    private static boolean prefReferences(SharedPreferences prefs,String key,String authority,String rootId)throws Exception{
+        String raw=prefs.getString(key,"");
+        if(raw.isEmpty())return false;
+        JSONTokener parser=new JSONTokener(raw);
+        Object data=parser.nextValue();
+        if(!(data instanceof JSONObject)&&!(data instanceof JSONArray))throw new IOException("Invalid saved data");
+        if(parser.nextClean()!=0)throw new IOException("Invalid saved data");
+        return containsReference(data,authority,rootId,0);
+    }
+
+    private static boolean containsReference(Object data,String authority,String rootId,int depth)throws IOException{
+        if(depth>64)throw new IOException("Invalid saved data");
+        if(data instanceof String)return CollectionReference.matches((String)data,authority,rootId);
+        if(data instanceof JSONObject){
+            JSONObject object=(JSONObject)data;
+            Iterator<String> keys=object.keys();
+            while(keys.hasNext())if(containsReference(object.opt(keys.next()),authority,rootId,depth+1))return true;
+        }else if(data instanceof JSONArray){
+            JSONArray array=(JSONArray)data;
+            for(int i=0;i<array.length();i++)if(containsReference(array.opt(i),authority,rootId,depth+1))return true;
+        }
+        return false;
+    }
+
     private static String selectionId(String category,List<Item> items)throws Exception{
         MessageDigest digest=MessageDigest.getInstance("SHA-256");
         digest.update(category.getBytes(StandardCharsets.UTF_8));
@@ -309,8 +425,20 @@ final class OfflineCollections {
         long cutoff=System.currentTimeMillis()-STALE_AGE;
         for(File f:files)if(f.getName().startsWith(".partial-")&&f.lastModified()<cutoff)removeOwnedTree(f);
     }
-    private static void removeOwnedTree(File f){
-        File[] children=f.listFiles();if(children!=null)for(File child:children)removeOwnedTree(child);
-        f.delete();
+    private static void cleanupDeleted(File categoryDir){
+        File[] files=categoryDir.listFiles();if(files==null)return;
+        for(File f:files)
+            if(f.getName().matches("[.]deleted-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))
+                removeOwnedTree(f);
+    }
+    private static boolean removeOwnedTree(File f){
+        try{
+            boolean complete=true;
+            // Never traverse symlinks, even in the app-owned directory.
+            File[] children=java.nio.file.Files.isSymbolicLink(f.toPath())?null:f.listFiles();
+            if(children!=null)for(File child:children)complete&=removeOwnedTree(child);
+            if(!f.delete()&&f.exists())complete=false;
+            return complete;
+        }catch(SecurityException e){return false;}
     }
 }

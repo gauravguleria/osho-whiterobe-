@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
     private boolean dark; private String appearance="system";
     private static final int TODAY=0,LIBRARY=1,HISTORY=2,SETTINGS=3,SESSION=4;
     private static final int FOLDER=11,FILE=12,PORTRAIT=13,EXPORT=14,COPY_FOLDER=15,DISCOURSE_PLAYER=16;
-    private Store store;private Updater updater;private OfflineCollections.Job copyJob;
+    private Store store;private Updater updater;private OfflineCollections.Job copyJob;private CancellationSignal offlineScan;
     private JSONObject config,manualConfig,manualDraft;private String draftDate="";private boolean manual=false,editingManual=false,busy=false;
     private int tab=0,pickStage,pickIndex,stageDetail=-1,wizardStep=-1;private boolean pickClosing,pickManual,planReady=false;
     private String language="en";
@@ -507,10 +507,16 @@ public final class MainActivity extends Activity {
                         render();alert("Session changed","Review today's updated playlist, then start again.");return;
                     }
                     if(!store.prefs.edit().putString("pendingPlan",payload).commit()){alert("Storage error","Could not prepare session.");return;}
-                    if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},21);
-                    try{startingAt=SystemClock.elapsedRealtime();startForegroundService(new Intent(this,PlaybackService.class).setAction(PlaybackService.START));tab=SESSION;render();}
-                    catch(Exception e){store.log("ERROR","Service start failed: "+e.getClass().getSimpleName());alert("Playback could not start","Open the app and try again.");}
-                    refreshPlayer();
+                    try{
+                        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},21);
+                        startingAt=SystemClock.elapsedRealtime();
+                        if(startForegroundService(new Intent(this,PlaybackService.class).setAction(PlaybackService.START))==null)throw new IllegalStateException("Service unavailable");
+                    }catch(Exception e){
+                        startingAt=0;
+                        if(payload.equals(store.prefs.getString("pendingPlan","")))store.prefs.edit().remove("pendingPlan").apply();
+                        store.log("ERROR","Service start failed: "+e.getClass().getSimpleName());alert("Playback could not start","Open the app and try again.");refreshPlayer();return;
+                    }
+                    tab=SESSION;render();refreshPlayer();
                 });
             }catch(Exception e){runOnUiThread(()->{busy=false;if(rid!=renderId||isDestroyed()||isFinishing()){refreshPlayer();return;}render();alert("Check your playlist",e.getMessage());});}
         },"playlist-start").start();
@@ -889,9 +895,11 @@ public final class MainActivity extends Activity {
             if(request==EXPORT){writeLog(uri);return;}
             if(!"content".equals(uri.getScheme()))throw new SecurityException("Invalid document URI");
             if((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)==0)throw new SecurityException("Read access not granted");
+            // A temporary picker grant is sufficient for an offline copy; never keep
+            // an external permission after a cancelled scan or successful private copy.
+            if(request==COPY_FOLDER){previewOfflineCopy(uri);return;}
             getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
             if(request==PORTRAIT){cachedPortraitUri=null;store.prefs.edit().putString("portrait",uri.toString()).apply();render();return;}
-            if(request==COPY_FOLDER){previewOfflineCopy(uri);return;}
             if(request!=FILE&&request!=FOLDER)return;
             applyPickedSource(uri,request);
         }catch(Exception e){store.log("ERROR","Document operation failed: "+e.getClass().getSimpleName());alert("Could not access document","Choose a local file or folder with persistent read permission.");}
@@ -942,24 +950,62 @@ public final class MainActivity extends Activity {
                     pickStage=stage;pickIndex=index;pickManual=manualPick;pickClosing=false;
                     if(index<0){JSONArray rows=store.rows(editConfig(),stage);pickIndex=rows.length();int n=store.stage(editConfig(),stage).optBoolean("multiple")?rows.length():Math.min(1,rows.length());for(int j=0;j<n;j++)if(!hasSource(rows.optJSONObject(j))){pickIndex=j;break;}}
                     try{applyPickedSource(saved.get(w).treeUri,FOLDER);}catch(Exception ex){alert("Could not access document","Please try again.");}
-                }).setNegativeButton(tr("Cancel"),null).show();
+                }).setNegativeButton(tr("Cancel"),null)
+                    .setNeutralButton(tr("Delete offline copy"),(d,w)->chooseOfflineDeletion(saved,labels,generation,manualPick)).show();
             });
         },"offline-collections").start();
     }
+    private void chooseOfflineDeletion(List<OfflineCollections.Saved> saved,String[] labels,int generation,boolean manualPick){
+        if(isFinishing()||isDestroyed()||generation!=renderId||manualPick!=editingManual)return;
+        new AlertDialog.Builder(this).setTitle(tr("Delete offline copy")).setItems(labels,(d,w)->{
+            OfflineCollections.Saved entry=saved.get(w);
+            new AlertDialog.Builder(this).setTitle(tr("Delete this offline copy?"))
+                .setMessage(entry.name+" · "+formatBytes(entry.bytes)+"\n\n"+tr("This only removes the saved copy on this device. Your original files will remain."))
+                .setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Delete"),(confirm,which)->{
+                    if(isFinishing()||isDestroyed()||generation!=renderId||manualPick!=editingManual)return;
+                    if(busy){alert("Collection is in use","Stop playback before deleting offline audio.");return;}
+                    OfflineCollections.RemovalResult result=OfflineCollections.remove(this,entry.treeUri,manualDraft,reclaimed->{
+                        if(isFinishing()||isDestroyed())return;
+                        if(reclaimed)toast("Offline copy deleted");
+                        else alert("Could not delete offline copy","Some storage could not be reclaimed. Cleanup will be retried.");
+                    });
+                    if(result==OfflineCollections.RemovalResult.IN_USE)alert("Collection is in use","Remove this collection from meditation settings, saved profiles and the discourse library before deleting.");
+                    else if(result==OfflineCollections.RemovalResult.PLAYBACK_ACTIVE)alert("Collection is in use","Stop playback before deleting offline audio.");
+                    else if(result==OfflineCollections.RemovalResult.IMPORT_ACTIVE)alert("Collection is in use","Wait for the offline import to finish.");
+                    else if(result==OfflineCollections.RemovalResult.FAILED)alert("Could not delete offline copy","Please try again.");
+                }).show();
+        }).setNegativeButton(tr("Cancel"),null).show();
+    }
     private void previewOfflineCopy(Uri folder){
         final int generation=renderId,stage=pickStage,index=pickIndex;final boolean manualPick=pickManual;
-        ProgressDialog loading=new ProgressDialog(this);loading.setMessage(tr("Checking folder…"));loading.setCancelable(false);loading.show();
+        if(offlineScan!=null)offlineScan.cancel();
+        CancellationSignal signal=new CancellationSignal();offlineScan=signal;
+        ProgressDialog loading=new ProgressDialog(this);loading.setMessage(tr("Checking folder…"));
+        loading.setCancelable(true);loading.setCanceledOnTouchOutside(false);
+        loading.setButton(DialogInterface.BUTTON_NEGATIVE,tr("Cancel"),(dialog,which)->cancelOfflineScan(signal));
+        loading.setOnCancelListener(dialog->cancelOfflineScan(signal));loading.show();
         new Thread(()->{
             try{
-                String name=store.label(DocumentsContract.buildDocumentUriUsingTree(folder,DocumentsContract.getTreeDocumentId(folder)));
-                OfflineCollections.Preview preview=OfflineCollections.preview(this,store.tracks(folder.toString()));
-                runOnUiThread(()->{if(isDestroyed()||isFinishing())return;loading.dismiss();
-                    if(generation!=renderId)return;
+                String name=store.label(DocumentsContract.buildDocumentUriUsingTree(folder,DocumentsContract.getTreeDocumentId(folder)),signal);
+                OfflineCollections.Preview preview=OfflineCollections.preview(this,store.tracks(folder.toString(),signal),signal);
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing())return;
+                    loading.dismiss();
+                    if(offlineScan!=signal||signal.isCanceled())return;offlineScan=null;
+                    if(generation!=renderId||manualPick!=editingManual)return;
                     if(preview.items.isEmpty()){alert("Select audio","No audio files found. Choose another folder.");return;}
                     showOfflineSelection(preview,name,stage,index,manualPick,generation);
                 });
-            }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&!isFinishing()){loading.dismiss();alert("Could not access document","Folder unreadable. Choose it again.");}});}
+            }catch(Exception e){runOnUiThread(()->{
+                if(isDestroyed()||isFinishing())return;loading.dismiss();
+                if(offlineScan!=signal||signal.isCanceled())return;offlineScan=null;
+                if(generation==renderId&&manualPick==editingManual)alert("Could not access document","Folder unreadable. Choose it again.");
+            });}
         },"offline-preview").start();
+    }
+    private void cancelOfflineScan(CancellationSignal signal){
+        if(offlineScan==signal)offlineScan=null;
+        signal.cancel();
     }
     private void showOfflineSelection(OfflineCollections.Preview preview,String name,int stage,int index,boolean manualPick,int generation){
         String[] labels=new String[preview.items.size()];boolean[] selected=new boolean[labels.length];Arrays.fill(selected,true);

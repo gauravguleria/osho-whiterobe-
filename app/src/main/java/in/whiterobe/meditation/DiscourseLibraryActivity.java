@@ -27,14 +27,14 @@ public final class DiscourseLibraryActivity extends Activity {
     private Typeface body,bold,headline,mono;
     private String language,selected="";
     private LinearLayout root,content;
-    private TextView currentTrack,playState,position,seriesProgress;
+    private TextView currentTrack,playState,position,activeTalkStatus,activeLibraryStatus;
     private SeekBar seek;
     private Button pause,prev,next,rewind;
     private boolean dark,loading,dragging;
     private long seekToken,seekDuration,startingAt=0,seenQueue=-1;
     private static final int PAGE_SIZE=30;private int page=0;
     private boolean lastActive,lastAnyActive;
-    private String lastActiveSeries="";
+    private String lastActiveSeries="",failedSeries="";
     private final Runnable ticker=new Runnable(){@Override public void run(){refresh();handler.postDelayed(this,400);}};
     @Override public void onCreate(Bundle state){
         store=new Store(this);library=new DiscourseLibrary(store);
@@ -44,11 +44,11 @@ public final class DiscourseLibraryActivity extends Activity {
         setTheme(dark?R.style.DarkAppTheme:R.style.AppTheme);super.onCreate(state);
         palette=new Appearance(dark);body=getResources().getFont(R.font.pt_sans);bold=getResources().getFont(R.font.pt_sans_bold);
         headline=getResources().getFont(R.font.noto_serif);mono=getResources().getFont(R.font.source_code_pro);
-        if(state!=null){selected=state.getString("selected","");page=state.getInt("page",0);}
+        if(state!=null){selected=state.getString("selected","");page=state.getInt("page",0);failedSeries=state.getString("failedSeries","");}
         if(PlaybackService.active&&PlaybackService.standalone){selected=PlaybackService.standaloneSeriesId;page=Math.max(0,PlaybackService.visibleTrack)/PAGE_SIZE;}
         render();
     }
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("selected",selected);out.putInt("page",page);}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("selected",selected);out.putInt("page",page);out.putString("failedSeries",failedSeries);}
     @Override protected void onResume(){super.onResume();handler.removeCallbacks(ticker);handler.post(ticker);}
     @Override protected void onPause(){handler.removeCallbacks(ticker);super.onPause();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy();}
@@ -81,7 +81,7 @@ public final class DiscourseLibraryActivity extends Activity {
     private boolean ownPlayback(){return PlaybackService.active&&PlaybackService.standalone;}
     private void render(){
         if(isFinishing()||isDestroyed())return;
-        currentTrack=playState=position=seriesProgress=null;seek=null;pause=prev=next=rewind=null;dragging=false;
+        currentTrack=playState=position=activeTalkStatus=activeLibraryStatus=null;seek=null;pause=prev=next=rewind=null;dragging=false;
         root=vertical();root.setBackgroundColor(palette.background);
         root.setPadding(dp(20),dp(12),dp(20),0);
         // The root owns system-bar insets on edge-to-edge Android versions.
@@ -104,18 +104,21 @@ public final class DiscourseLibraryActivity extends Activity {
     }
     private void showLibrary(){
         if(ownPlayback()){
-            LinearLayout c=card();add(c,text(tr(PlaybackService.status)+" · "+PlaybackService.title,16,palette.text,bold),0);
+            LinearLayout c=card();
+            add(c,text(PlaybackService.stage,19,palette.text,headline),0);
+            activeLibraryStatus=text(tr(PlaybackService.status)+" · "+PlaybackService.title,14,palette.primary,bold);add(c,activeLibraryStatus,4);
             add(c,action("Return to player",true,()->{selected=PlaybackService.standaloneSeriesId;page=Math.max(0,PlaybackService.visibleTrack)/PAGE_SIZE;render();}),8);
         }
         add(content,text(tr("Listen anytime. Your progress is separate from White Robe meditation."),15,palette.muted,body),8);
         List<DiscourseLibrary.Series> series=library.list();
         if(series.isEmpty()){
             add(content,text(tr("No discourse series yet"),16,palette.muted,bold),24);
-            add(content,action("Add series",true,this::showAddSeries),12);return;
+            add(content,action("Add series",true,this::showAddSeries),12);
+            add(content,action("Browse discourses on OshoWorld",false,this::openSource),8);return;
         }
-        String last=library.lastSeries();
+        String last=ownPlayback()?PlaybackService.standaloneSeriesId:library.lastSeries();
         // Most recently listened series is a one-tap continuation target.
-        for(DiscourseLibrary.Series s:series)if(s.id.equals(last)){seriesCard(s,true);break;}
+        if(!ownPlayback())for(DiscourseLibrary.Series s:series)if(s.id.equals(last)){seriesCard(s,true);break;}
         LinearLayout header=horizontal();
         boolean hasOther=false;
         for(DiscourseLibrary.Series s:series)if(!s.id.equals(last)){hasOther=true;break;}
@@ -136,42 +139,72 @@ public final class DiscourseLibraryActivity extends Activity {
         labels.add(tr("Browse discourses on OshoWorld"));actions.add(this::openSource);
         new AlertDialog.Builder(this).setTitle(tr("Add series")).setItems(labels.toArray(new String[0]),(d,w)->actions.get(w).run()).setNegativeButton(tr("Cancel"),null).show();
     }
+    private String ordinal(DiscourseLibrary.Series s,int index){
+        return tr("Talk")+" "+(index+1)+" / "+s.tracks.size();
+    }
+    private String summary(DiscourseLibrary.Series s){
+        int completed=library.completedCount(s);
+        return completed+" / "+s.tracks.size()+" "+tr("Completed");
+    }
+    private boolean seriesComplete(DiscourseLibrary.Series s){
+        return !s.tracks.isEmpty()&&library.completedCount(s)==s.tracks.size();
+    }
+    private String continueLabel(DiscourseLibrary.Series s){
+        if(s.tracks.isEmpty())return "Play";
+        int next=library.preferredIndex(s);long saved=library.offset(s.id,s.tracks.get(next).uri);
+        if(saved>0||library.openCursor(s))return "Resume";
+        if(seriesComplete(s))return "Play again";
+        return library.latest(s.id).isEmpty()?"Play":"Continue listening";
+    }
+    private void completionProgress(LinearLayout parent,DiscourseLibrary.Series s){
+        ProgressBar p=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        p.setIndeterminate(false);p.setMax(Math.max(1,s.tracks.size()));p.setProgress(library.completedCount(s));
+        p.setProgressTintList(ColorStateList.valueOf(palette.primary));p.setProgressBackgroundTintList(ColorStateList.valueOf(palette.outline));
+        p.setContentDescription(summary(s));p.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        add(parent,p,6);
+    }
+    private String continueDetails(DiscourseLibrary.Series s){
+        if(s.tracks.isEmpty())return "";
+        int index=library.preferredIndex(s);Store.Track t=s.tracks.get(index);long offset=library.offset(s.id,t.uri);
+        if(seriesComplete(s)&&offset==0&&!library.openCursor(s))return tr("Series complete");
+        return ordinal(s,index)+(offset>0?" · "+Rotation.clock(offset):"")+"\n"+t.name;
+    }
     private void seriesCard(DiscourseLibrary.Series s,boolean recent){
         LinearLayout c=card();
-        if(recent)add(c,text(tr("Continue listening"),13,palette.primary,bold),0);
+        if(recent)add(c,text(tr(seriesComplete(s)&&"Play again".equals(continueLabel(s))?"Series complete":"Continue listening"),13,palette.primary,bold),0);
         add(c,text(s.title,19,palette.text,headline),0);
-        add(c,text(summary(s),14,palette.muted,body),4);
-        String resumeLabel="";
-        if(!s.tracks.isEmpty()){
-            int index=library.preferredIndex(s);Store.Track t=s.tracks.get(index);
-            long offset=library.offset(s.id,t.uri);
-            if(offset>0){resumeLabel=t.name+" · "+Rotation.clock(offset);add(c,text(resumeLabel,13,palette.accent,body),4);}
-        }
-        boolean complete=library.completedCount(s)==s.tracks.size()&&!s.tracks.isEmpty();
-        if(recent&&!PlaybackService.active&&!s.tracks.isEmpty()){
-            Button go=action(complete?"Play again":"Continue listening",true,()->{selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;start(s,library.preferredIndex(s));});
+        add(c,text(summary(s),14,palette.muted,body),4);completionProgress(c,s);
+        String detail=s.id.equals(failedSeries)?tr("Playback stopped. Check the audio source and try again."):continueDetails(s);
+        if(!detail.isEmpty())add(c,text(detail,13,palette.accent,body),6);
+        if(recent&&!PlaybackService.active&&!s.tracks.isEmpty()&&!s.id.equals(failedSeries)){
+            Button go=action(continueLabel(s),true,()->{selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;start(s,library.preferredIndex(s));});
             go.setEnabled(!loading&&startingAt==0);add(c,go,8);
         }
         if(recent)add(c,action("Open series",false,()->{selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;render();}),8);
-        else {add(c,text(tr("Open series")+" ›",13,palette.primary,bold),8);c.setMinimumHeight(dp(64));c.setClickable(true);c.setFocusable(true);c.setOnClickListener(v->{selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;render();});c.setContentDescription(tr("Open series")+" · "+s.title+" · "+summary(s)+(resumeLabel.isEmpty()?"":" · "+resumeLabel));}
-    }
-    private String summary(DiscourseLibrary.Series s){
-        return library.completedCount(s)+" / "+s.tracks.size()+" "+tr("Completed");
+        else {add(c,text(tr("Open series")+" ›",13,palette.primary,bold),8);c.setMinimumHeight(dp(64));c.setClickable(true);c.setFocusable(true);c.setOnClickListener(v->{selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;render();});c.setContentDescription(tr("Open series")+" · "+s.title+" · "+summary(s)+(detail.isEmpty()?"":" · "+detail));}
     }
     private void showSeries(DiscourseLibrary.Series s){
         add(content,text(s.title,23,palette.text,headline),16);
-        seriesProgress=text(summary(s),15,palette.muted,body);add(content,seriesProgress,4);
+        add(content,text(summary(s),15,palette.muted,body),4);completionProgress(content,s);
         boolean thisPlaying=ownPlayback()&&s.id.equals(PlaybackService.standaloneSeriesId);
         if(thisPlaying)player(s);
         else if(PlaybackService.active){
-            add(content,text(tr("Another playback is active. Stop it before starting a discourse."),14,palette.accent,body),8);
-            add(content,action("Return to player",true,()->{
+            add(content,text(tr(ownPlayback()?"Another playback is active. Stop it before starting a discourse.":"Meditation is in progress"),14,palette.accent,body),8);
+            add(content,action(ownPlayback()?"Return to player":"Return to meditation",true,()->{
                 if(ownPlayback()){selected=PlaybackService.standaloneSeriesId;page=Math.max(0,PlaybackService.visibleTrack)/PAGE_SIZE;render();}
                 else {setResult(RESULT_OK,new Intent().putExtra("returnMeditation",true));finish();}
             }),8);
         }
         else if(!s.tracks.isEmpty()){
-            Button resume=action(library.completedCount(s)==s.tracks.size()?"Play again":"Continue listening",true,()->start(s,library.preferredIndex(s)));resume.setEnabled(!loading&&startingAt==0);add(content,resume,12);
+            if(s.id.equals(failedSeries)){
+                add(content,text(tr("Playback stopped. Check the audio source and try again."),14,palette.error,body),8);
+                add(content,action("Choose again",true,()->pick(s.folder)),8);
+            }
+            else {
+                String detail=continueDetails(s);if(!detail.isEmpty())add(content,text(detail,14,palette.accent,body),8);
+                Button resume=action(continueLabel(s),true,()->start(s,library.preferredIndex(s)));
+                resume.setEnabled(!loading&&startingAt==0);add(content,resume,12);
+            }
         }
         int pages=Math.max(1,(s.tracks.size()+PAGE_SIZE-1)/PAGE_SIZE);
         page=Math.max(0,Math.min(page,pages-1));
@@ -180,16 +213,25 @@ public final class DiscourseLibraryActivity extends Activity {
             TextView count=text((page+1)+" / "+pages,13,palette.muted,mono);count.setPadding(dp(8),0,dp(8),0);nav.addView(count);
             Button after=action("Next",false,()->{page++;render();});after.setEnabled(page+1<pages);rowButton(nav,after);add(content,nav,12);
         }
+        LinearLayout trackGroup=vertical();trackGroup.setBackground(bg(palette.surfaceLow,12));add(content,trackGroup,12);
         for(int i=page*PAGE_SIZE;i<Math.min(s.tracks.size(),(page+1)*PAGE_SIZE);i++){
-            final int index=i;Store.Track t=s.tracks.get(i);LinearLayout c=card();
+            final int index=i;Store.Track t=s.tracks.get(i);
+            LinearLayout row=horizontal();row.setPadding(dp(12),dp(8),dp(12),dp(8));row.setMinimumHeight(dp(56));
             boolean complete=library.completed(s.id,t.uri);long offset=library.offset(s.id,t.uri);
-            add(c,text((i+1)+". "+t.name,15,palette.text,bold),0);
-            if(complete)add(c,text(tr("Completed"),13,palette.success,body),4);
-            if(offset>0)add(c,text(tr("Resume")+" · "+Rotation.clock(offset),13,palette.accent,mono),4);
-            if(thisPlaying&&PlaybackService.visibleTrack==i)add(c,text(tr(PlaybackService.status),13,palette.primary,bold),4);
-            else if(!PlaybackService.active){
-                Button play=action(offset>0?"Resume":complete?"Play again":"Play full file",false,()->start(s,index));
-                play.setEnabled(startingAt==0&&!loading);add(c,play,8);
+            boolean current=thisPlaying&&PlaybackService.visibleTrack==i;
+            LinearLayout labels=vertical();add(labels,text((i+1)+". "+t.name,15,palette.text,bold),0);
+            String status=current?tr(PlaybackService.status):offset>0?tr("Resume")+" · "+Rotation.clock(offset):complete?tr("Completed"):"";
+            if(!status.isEmpty()){TextView statusView=text(status,13,offset>0?palette.accent:palette.primary,body);add(labels,statusView,2);if(current)activeTalkStatus=statusView;}
+            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            if(!PlaybackService.active&&!s.id.equals(failedSeries)){
+                Button play=action(offset>0?"Resume":complete?"Play again":"Play",false,()->start(s,index));
+                play.setEnabled(startingAt==0&&!loading);play.setMaxWidth(dp(136));
+                LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);bp.leftMargin=dp(8);row.addView(play,bp);
+            }
+            if(current)row.setBackgroundColor(palette.highlight);
+            add(trackGroup,row,0);
+            if(i+1<Math.min(s.tracks.size(),(page+1)*PAGE_SIZE)){
+                View line=new View(this);line.setBackgroundColor(palette.outline);trackGroup.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
             }
         }
         if(!thisPlaying&&!loading&&startingAt==0){
@@ -199,7 +241,8 @@ public final class DiscourseLibraryActivity extends Activity {
         }
     }
     private void player(DiscourseLibrary.Series s){
-        LinearLayout c=card();currentTrack=text(PlaybackService.title,19,palette.text,headline);add(c,currentTrack,0);
+        LinearLayout c=card();add(c,text(ordinal(s,Math.max(0,PlaybackService.visibleTrack)),13,palette.muted,mono),0);
+        currentTrack=text(PlaybackService.title,19,palette.text,headline);add(c,currentTrack,0);
         playState=text(tr(PlaybackService.status),13,palette.primary,bold);add(c,playState,4);
         seek=new SeekBar(this);seek.setMax(10000);seek.setProgressTintList(ColorStateList.valueOf(palette.primary));seek.setThumbTintList(ColorStateList.valueOf(palette.primary));
         seek.setContentDescription(tr("Playback position"));seek.setMinimumHeight(dp(48));add(c,seek,4);
@@ -210,7 +253,7 @@ public final class DiscourseLibraryActivity extends Activity {
             public void onStopTrackingTouch(SeekBar bar){dragging=false;if(PlaybackService.seekable&&seekToken==PlaybackService.trackToken)seekTo(seekDuration*bar.getProgress()/10000,seekToken);}
         });
         LinearLayout controls=horizontal();prev=action("Previous",false,()->command(PlaybackService.PREVIOUS));rowButton(controls,prev);
-        pause=action("Pause",true,()->command(PlaybackService.PAUSE));rowButton(controls,pause);
+        pause=action("Pause",true,()->command(PlaybackService.PAUSE));pause.setMinimumHeight(dp(56));rowButton(controls,pause);
         next=action("Next",false,()->command(PlaybackService.NEXT));rowButton(controls,next);add(c,controls,8);
         LinearLayout extras=horizontal();rewind=action("Back 10 seconds",false,()->seekTo(Math.max(0,PlaybackService.trackPosition-10000),PlaybackService.trackToken));rowButton(extras,rewind);
         rowButton(extras,action("Stop",false,()->command(PlaybackService.STOP)));add(c,extras,8);
@@ -218,16 +261,19 @@ public final class DiscourseLibraryActivity extends Activity {
     private void refresh(){
         if(isFinishing()||isDestroyed())return;
         boolean active=ownPlayback();
+        if(!active&&lastActive&&!lastActiveSeries.isEmpty()&&playbackFailed())failedSeries=lastActiveSeries;
         if(startingAt!=0&&(PlaybackService.active||SystemClock.elapsedRealtime()-startingAt>4000)){
             startingAt=0;
             if(active){selected=PlaybackService.standaloneSeriesId;page=Math.max(0,PlaybackService.visibleTrack)/PAGE_SIZE;render();}
-            else {render();error("Playback could not start");}
+            else {if(!selected.isEmpty())failedSeries=selected;render();}
         }
         if(active!=lastActive||lastAnyActive!=PlaybackService.active||!lastActiveSeries.equals(PlaybackService.standaloneSeriesId)||active&&seenQueue!=PlaybackService.queueVersion){
             if(active&&startingAt!=0){selected=PlaybackService.standaloneSeriesId;startingAt=0;}
             if(active&&selected.equals(PlaybackService.standaloneSeriesId)&&seenQueue!=PlaybackService.queueVersion)page=Math.max(0,PlaybackService.visibleTrack)/PAGE_SIZE;
             render();
         }
+        if(active&&activeLibraryStatus!=null)activeLibraryStatus.setText(tr(PlaybackService.status)+" · "+PlaybackService.title);
+        if(active&&activeTalkStatus!=null)activeTalkStatus.setText(tr(PlaybackService.status));
         if(active&&selected.equals(PlaybackService.standaloneSeriesId)&&seek!=null){
             currentTrack.setText(PlaybackService.title);playState.setText(tr(PlaybackService.status));
             long total=PlaybackService.trackDuration,pos=PlaybackService.trackPosition;
@@ -236,6 +282,10 @@ public final class DiscourseLibraryActivity extends Activity {
             pause.setText(tr(PlaybackService.paused?"Resume":"Pause"));prev.setEnabled(PlaybackService.visibleTrack>0);
             Plan plan=PlaybackService.visiblePlan;next.setEnabled(plan!=null&&!plan.entries.isEmpty()&&PlaybackService.visibleTrack+1<plan.entries.get(0).tracks.size());
         }
+    }
+    private boolean playbackFailed(){
+        String value=PlaybackService.status;
+        return value.startsWith("Could not ")||value.startsWith("Audio preparation failed")||value.startsWith("Playback error")||value.startsWith("Playback service interrupted");
     }
     private void command(String action){
         if(!ownPlayback())return;
@@ -248,12 +298,19 @@ public final class DiscourseLibraryActivity extends Activity {
     }
     private void start(DiscourseLibrary.Series s,int index){
         if(PlaybackService.active||startingAt!=0||loading)return;
+        String pending=null;
         try{
-            Plan p=library.plan(s,index);
-            if(!store.prefs.edit().putString("pendingDiscoursePlan",p.json().toString()).commit())throw new IllegalStateException();
+            failedSeries="";
+            if(!OfflineCollections.exists(this,Uri.parse(s.uri)))throw new IllegalStateException("Offline collection unavailable");
+            Plan p=library.plan(s,index);pending=p.json().toString();
+            if(!store.prefs.edit().putString("pendingDiscoursePlan",pending).commit())throw new IllegalStateException();
             startingAt=SystemClock.elapsedRealtime();
-            startForegroundService(new Intent(this,PlaybackService.class).setAction(PlaybackService.START_DISCOURSE));render();
-        }catch(Exception ex){startingAt=0;error("Playback could not start");}
+            startForegroundService(new Intent(this,PlaybackService.class).setAction(PlaybackService.START_DISCOURSE));
+        }catch(Exception ex){
+            if(pending!=null&&pending.equals(store.prefs.getString("pendingDiscoursePlan","")))store.prefs.edit().remove("pendingDiscoursePlan").apply();
+            startingAt=0;failedSeries=s.id;render();error("Playback could not start");return;
+        }
+        render();
     }
     private void pick(boolean folder){
         if(loading)return;
@@ -283,7 +340,8 @@ public final class DiscourseLibraryActivity extends Activity {
                 }else{name=store.label(uri);org.json.JSONObject row=Store.row(true,0);Store.put(row,"file",uri.toString());Store.put(row,"fileName",name);tracks=store.source(row);}
                 if(tracks.isEmpty())throw new IllegalArgumentException("empty");
                 runOnUiThread(()->{loading=false;if(isDestroyed()||isFinishing())return;
-                    try{DiscourseLibrary.Series s=library.upsert(uri.toString(),name,folder,tracks);selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;render();}
+                    try{if(!OfflineCollections.exists(this,uri))throw new IllegalStateException("Offline collection unavailable");
+                        DiscourseLibrary.Series s=library.upsert(uri.toString(),name,folder,tracks);selected=s.id;page=library.preferredIndex(s)/PAGE_SIZE;failedSeries="";render();}
                     catch(Exception ex){render();error("Folder unreadable. Choose it again.");}});
             }catch(Exception ex){runOnUiThread(()->{loading=false;if(isDestroyed()||isFinishing())return;render();error("empty".equals(ex.getMessage())?"No audio files found. Choose another folder.":"Folder unreadable. Choose it again.");});}
         },"discourse-folder-scan").start();

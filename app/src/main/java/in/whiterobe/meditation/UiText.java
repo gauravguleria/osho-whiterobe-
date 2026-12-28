@@ -611,6 +611,40 @@ final class UiText {
         RUSSIAN.put("Add series","Добавить серию");
         HINDI.put("Saved series","सहेजी गई श्रृंखलाएँ");
         RUSSIAN.put("Saved series","Сохранённые серии");
+        HINDI.put("Talk","प्रवचन");
+        RUSSIAN.put("Talk","Беседа");
+        HINDI.put("Play","चलाएँ");
+        RUSSIAN.put("Play","Слушать");
+        HINDI.put("Choose again","फिर चुनें");
+        RUSSIAN.put("Choose again","Выбрать заново");
+        HINDI.put("Meditation is in progress","ध्यान जारी है");
+        RUSSIAN.put("Meditation is in progress","Идёт медитация");
+        HINDI.put("Return to meditation","ध्यान पर लौटें");
+        RUSSIAN.put("Return to meditation","Вернуться к медитации");
+        HINDI.put("Playback stopped. Check the audio source and try again.","प्लेबैक रुक गया। ऑडियो स्रोत जाँचें और फिर प्रयास करें।");
+        RUSSIAN.put("Playback stopped. Check the audio source and try again.","Воспроизведение остановилось. Проверьте источник аудио и попробуйте снова.");
+        HINDI.put("Delete offline copy","ऑफ़लाइन प्रति मिटाएँ");
+        RUSSIAN.put("Delete offline copy","Удалить офлайн-копию");
+        HINDI.put("Delete this offline copy?","यह ऑफ़लाइन प्रति मिटाएँ?");
+        RUSSIAN.put("Delete this offline copy?","Удалить эту офлайн-копию?");
+        HINDI.put("This only removes the saved copy on this device. Your original files will remain.","इससे केवल इस डिवाइस पर सहेजी गई प्रति मिटेगी। मूल फ़ाइलें बनी रहेंगी।");
+        RUSSIAN.put("This only removes the saved copy on this device. Your original files will remain.","Будет удалена только копия на этом устройстве. Исходные файлы останутся.");
+        HINDI.put("Collection is in use","संग्रह उपयोग में है");
+        RUSSIAN.put("Collection is in use","Сборник используется");
+        HINDI.put("Remove this collection from meditation settings, saved profiles and the discourse library before deleting.","मिटाने से पहले इस संग्रह को ध्यान की सेटिंग, सहेजी गई प्रोफ़ाइल और प्रवचन लाइब्रेरी से हटाएँ।");
+        RUSSIAN.put("Remove this collection from meditation settings, saved profiles and the discourse library before deleting.","Перед удалением уберите сборник из настроек медитации, сохранённых профилей и библиотеки бесед.");
+        HINDI.put("Stop playback before deleting offline audio.","ऑफ़लाइन ऑडियो मिटाने से पहले प्लेबैक रोकें।");
+        RUSSIAN.put("Stop playback before deleting offline audio.","Остановите воспроизведение перед удалением офлайн-аудио.");
+        HINDI.put("Wait for the offline import to finish.","ऑफ़लाइन आयात पूरा होने तक प्रतीक्षा करें।");
+        RUSSIAN.put("Wait for the offline import to finish.","Дождитесь завершения офлайн-импорта.");
+        HINDI.put("Offline copy deleted","ऑफ़लाइन प्रति मिटा दी गई");
+        RUSSIAN.put("Offline copy deleted","Офлайн-копия удалена");
+        HINDI.put("Some storage could not be reclaimed. Cleanup will be retried.","कुछ स्टोरेज खाली नहीं हो सका। फिर सफ़ाई की जाएगी।");
+        RUSSIAN.put("Some storage could not be reclaimed. Cleanup will be retried.","Не удалось освободить всё место. Очистка будет повторена.");
+        HINDI.put("Could not delete offline copy","ऑफ़लाइन प्रति नहीं मिट सकी");
+        RUSSIAN.put("Could not delete offline copy","Не удалось удалить офлайн-копию");
+        HINDI.put("Delete","मिटाएँ");
+        RUSSIAN.put("Delete","Удалить");
     }
     static int languageIndex(String language){for(int i=0;i<LANGUAGE_CODES.length;i++)if(LANGUAGE_CODES[i].equals(language))return i;return 0;}
     static String supported(String language){return LANGUAGE_CODES[languageIndex(language)];}

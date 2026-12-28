@@ -56,17 +56,20 @@ final class DiscourseLibrary {
     boolean completed(String id,String uri){return prefs.getBoolean(trackKey(id,uri)+":complete",false);}
     String latest(String id){return prefs.getString("listen:cursor:"+id,"");}
     String lastSeries(){return prefs.getString(LAST,"");}
+    boolean cursorFinished(String id){String cursor=latest(id);return prefs.getBoolean("listen:cursorFinished:"+id,completed(id,cursor)&&offset(id,cursor)==0);}
+    boolean openCursor(Series s){return !cursorFinished(s.id)&&s.tracks.stream().anyMatch(t->t.uri.equals(latest(s.id)));}
     void checkpoint(String id,String uri,long position,boolean finished){
         if(id.isEmpty()||uri.isEmpty())return;
         SharedPreferences.Editor e=prefs.edit().putString(LAST,id).putString("listen:cursor:"+id,uri)
-            .putLong(trackKey(id,uri)+":position",finished?0L:Math.max(0,position));
+            .putLong(trackKey(id,uri)+":position",finished?0L:Math.max(0,position))
+            .putBoolean("listen:cursorFinished:"+id,finished);
         if(finished)e.putBoolean(trackKey(id,uri)+":complete",true);
         e.apply();
     }
     int completedCount(Series s){int n=0;for(Store.Track track:s.tracks)if(completed(s.id,track.uri))n++;return n;}
     int preferredIndex(Series s){
         List<String> ids=new ArrayList<>();for(Store.Track track:s.tracks)ids.add(track.uri);
-        return DiscourseProgress.preferredIndex(ids,latest(s.id),uri->completed(s.id,uri),uri->offset(s.id,uri));
+        return DiscourseProgress.preferredIndex(ids,latest(s.id),cursorFinished(s.id),uri->completed(s.id,uri),uri->offset(s.id,uri));
     }
     Plan plan(Series s,int index){
         if(index<0||index>=s.tracks.size())throw new IllegalArgumentException("Select a talk");

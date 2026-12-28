@@ -173,7 +173,7 @@ public final class PlaybackService extends Service {
         if(standalone){
             library.checkpoint(e.key,t.uri,pos,eof);
             int next=DiscourseProgress.followingIndex(trackIndex,e.tracks.size());
-            if(eof&&next>=0){advanceTalk(next);return;}
+            if(eof&&next>=0){advanceTalk(next,true);return;}
             releasePlayer();entryIndex=plan.entries.size();finishing=false;stopSession("Completed");return;
         }
         if(e.resume){
@@ -202,20 +202,20 @@ public final class PlaybackService extends Service {
         if(standalone){
             checkpoint(e,pos);
             int next=DiscourseProgress.followingIndex(trackIndex,e.tracks.size());
-            if(next>=0)advanceTalk(next);else stopSession("Stopped by user");
+            if(next>=0)advanceTalk(next,false);else stopSession("Stopped by user");
             return;
         }
         record(e,"Skipped",pos);if(e.resume)checkpoint(e,pos);
         markOutcome("Skipped");releasePlayer();entryIndex++;beginEntry();
     }
-    private void advanceTalk(int index){
-        Plan.Entry e=current();releasePlayer();trackIndex=index;startPosition=library.offset(e.key,e.tracks.get(index).uri);timing.reset();
+    private void advanceTalk(int index,boolean followingCompletion){
+        Plan.Entry e=current();releasePlayer();trackIndex=index;startPosition=followingCompletion?0:library.offset(e.key,e.tracks.get(index).uri);timing.reset();
         library.checkpoint(e.key,e.tracks.get(index).uri,startPosition,false);
         finishing=false;playTrack();
     }
     private void previous(){
         if(!active||!standalone||finishing||trackIndex<=0)return;
-        checkpoint(current(),seeking?trackPosition:safePosition());advanceTalk(trackIndex-1);
+        checkpoint(current(),seeking?trackPosition:safePosition());advanceTalk(trackIndex-1,false);
     }
     private void checkpoint(Plan.Entry e,long pos){
         String uri=e.tracks.get(trackIndex).uri;

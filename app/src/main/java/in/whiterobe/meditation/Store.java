@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.CancellationSignal;
+import android.os.OperationCanceledException;
 import android.provider.DocumentsContract;
 import org.json.*;
 import java.util.*;
@@ -49,29 +51,40 @@ final class Store {
         JSONObject json(){JSONObject o=new JSONObject();put(o,"uri",uri);put(o,"name",name);return o;}
         static Track from(JSONObject o){return new Track(o.optString("uri"),o.optString("name"));}
     }
-    String label(Uri file){
-        try(Cursor c=context.getContentResolver().query(file,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
+    String label(Uri file){return label(file,null);}
+    String label(Uri file,CancellationSignal cancel){
+        if(cancel!=null)cancel.throwIfCanceled();
+        try(Cursor c=context.getContentResolver().query(file,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null,cancel)){
+            if(cancel!=null)cancel.throwIfCanceled();
             if(c!=null&&c.moveToFirst()&&c.getString(0)!=null)return c.getString(0);
-        }catch(Exception e){log("WARN","Library label unavailable: "+e.getClass().getSimpleName());}
+        }catch(OperationCanceledException e){throw e;}
+        catch(Exception e){if(cancel!=null)cancel.throwIfCanceled();log("WARN","Library label unavailable: "+e.getClass().getSimpleName());}
         return "Selected audio";
     }
-    List<Track> tracks(String folder) throws Exception {
+    List<Track> tracks(String folder) throws Exception {return tracks(folder,null);}
+    List<Track> tracks(String folder,CancellationSignal cancel) throws Exception {
+        if(cancel!=null)cancel.throwIfCanceled();
         List<Track> result=new ArrayList<>();
         Uri uri=Uri.parse(folder);if(!"content".equals(uri.getScheme()))throw new IllegalArgumentException("Invalid folder");
-        scan(uri,DocumentsContract.getTreeDocumentId(uri),"",result,0,new HashSet<>());
+        scan(uri,DocumentsContract.getTreeDocumentId(uri),"",result,0,new HashSet<>(),cancel);
+        if(cancel!=null)cancel.throwIfCanceled();
         result.sort((a,b)->{int cmp=Rotation.compareNames(a.name,b.name);return cmp==0?a.uri.compareTo(b.uri):cmp;});
+        if(cancel!=null)cancel.throwIfCanceled();
         return result;
     }
-    private void scan(Uri tree,String doc,String prefix,List<Track> out,int depth,Set<String> visited)throws Exception{
+    private void scan(Uri tree,String doc,String prefix,List<Track> out,int depth,Set<String> visited,CancellationSignal cancel)throws Exception{
+        if(cancel!=null)cancel.throwIfCanceled();
         if(depth>12||!visited.add(doc))return;
         Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,doc);
         try(Cursor c=context.getContentResolver().query(children,new String[]{
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE},null,null,null)){
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE},null,null,null,cancel)){
             if(c==null)throw new java.io.IOException("Folder unavailable");
-            while(c.moveToNext()){
+            while(true){
+                if(cancel!=null)cancel.throwIfCanceled();
+                if(!c.moveToNext())break;
                 if(out.size()>=10000)throw new java.io.IOException("Select a smaller audio folder");
                 String id=c.getString(0),name=c.getString(1),mime=c.getString(2);if(name==null)continue;
-                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(mime))scan(tree,id,prefix+name+"/",out,depth+1,visited);
+                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(mime))scan(tree,id,prefix+name+"/",out,depth+1,visited,cancel);
                 else if((mime!=null&&mime.startsWith("audio/"))||name.toLowerCase(Locale.ROOT).matches(".*\\.(mp3|m4a|aac|wav|flac|ogg|opus|mp4|amr|3gp|wma)$"))
                     out.add(new Track(DocumentsContract.buildDocumentUriUsingTree(tree,id).toString(),prefix+name));
             }

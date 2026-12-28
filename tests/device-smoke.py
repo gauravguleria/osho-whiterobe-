@@ -26,8 +26,14 @@ def find(label, *, prefix=False, timeout=35):
     last = ""
     while time.monotonic() < deadline:
         try:
-            shell("uiautomator", "dump", "/sdcard/white-robe-smoke.xml")
-            last = shell("cat", "/sdcard/white-robe-smoke.xml")
+            # A failed dump can leave an old hierarchy behind. Never tap stale bounds.
+            remote = "/sdcard/white-robe-smoke.xml"
+            shell("rm", "-f", remote)
+            result = shell("uiautomator", "dump", remote)
+            if "dumped to" not in result:
+                time.sleep(0.5)
+                continue
+            last = shell("cat", remote)
             for n in ET.fromstring(last).iter("node"):
                 text = n.get("text", "")
                 if (text.startswith(label) if prefix else text == label) and n.get("enabled") == "true":
@@ -52,7 +58,7 @@ def fixture():
     folder = "files/offline_audio/discourses/" + "a" * 64
     shell("run-as", PACKAGE, "mkdir", "-p", folder)
     tracks = []
-    for i, seconds in [(1, 60), (2, 65)]:
+    for i, seconds in [(1, 180), (2, 185)]:
         name = f"00000000-0000-0000-0000-{i:012d}"
         audio = io.BytesIO()
         with wave.open(audio, "wb") as wav:
@@ -118,7 +124,7 @@ def main():
     tap("Stop")
     find("Resume")
     after = preferences()
-    assert all(int(after.get(k, "0")) >= v for k, v in positions.items()), "Cold resume reset the bookmark"
+    assert all(int(after.get(k, "0")) > v for k, v in positions.items()), "Cold resume did not advance the bookmark"
     assert after.get("history", "[]") == original.get("history", "[]"), "Meditation history changed"
     print("Device smoke passed: clean launch, offline series, play/pause/stop and cold resume.")
 

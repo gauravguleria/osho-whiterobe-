@@ -7,35 +7,33 @@ permissions:
 jobs:
   capture:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Build exact v1.3.1 debug UI
-        run: |
-          bash scripts/setup-android-ci.sh
-      - name: Build debug APK
+      - name: Configure SDK
+        run: bash scripts/setup-android-ci.sh
+      - name: Build exact v1.3.1 debug APK
         run: bash scripts/gradle-ci.sh :app:assembleDebug
-      - name: Start disposable Android 35 emulator
-        shell: bash
+      - name: Enable acceleration in disposable runner
         run: |
-          set -euo pipefail
-          if [[ ! -e /dev/kvm ]]; then echo 'Hardware-accelerated Android emulator is unavailable'; exit 1; fi
-          sudo chmod 666 /dev/kvm
-          sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
-          printf 'no\n' | avdmanager create avd --force --name white_robe_audit --package "system-images;android-35;google_apis;x86_64"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd white_robe_audit -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          timeout 180 "$ANDROID_HOME/platform-tools/adb" wait-for-device
-          for i in $(seq 1 150); do
-            if [[ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then exit 0; fi
-            sleep 2
-          done
-          tail -60 "$RUNNER_TEMP/emulator.log"
-          exit 1
-      - name: Capture actual app screens with synthetic fixtures
-        run: python3 scripts/ui-audit-capture.py
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Boot Android emulator and capture UI
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none
+          disable-animations: true
+          script: python3 scripts/ui-audit-capture.py
       - name: Upload review captures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

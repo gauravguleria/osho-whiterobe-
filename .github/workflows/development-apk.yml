@@ -1,0 +1,64 @@
+name: Development APK
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: development-apk
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/development' && github.repository == 'gauravguleria/osho-whiterobe-'
+    runs-on: ubuntu-24.04
+    environment: development-signing
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Configure Java and SDK
+        run: bash scripts/setup-android-ci.sh
+      - name: Build development release
+        run: |
+          bash tests/run.sh
+          bash scripts/gradle-ci.sh :app:assembleRelease :app:lintRelease
+      - name: Sign and verify development APK
+        env:
+          DEV_KEYSTORE_B64: ${{ secrets.WHITE_ROBE_DEV_KEYSTORE_B64 }}
+          DEV_KEYSTORE_PASSWORD: ${{ secrets.WHITE_ROBE_DEV_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${DEV_KEYSTORE_B64:?Configure WHITE_ROBE_DEV_KEYSTORE_B64 in development-signing}"
+          : "${DEV_KEYSTORE_PASSWORD:?Configure WHITE_ROBE_DEV_KEYSTORE_PASSWORD in development-signing}"
+          umask 077
+          keystore="$(mktemp "$RUNNER_TEMP/white-robe-development.XXXXXX")"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$DEV_KEYSTORE_B64" | base64 --decode > "$keystore"
+          unset DEV_KEYSTORE_B64
+          apk=White_Robe_Development.apk
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$build_tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 \
+            --ks-key-alias white-robe-development --ks-pass env:DEV_KEYSTORE_PASSWORD \
+            --key-pass env:DEV_KEYSTORE_PASSWORD --out "$apk" \
+            app/build/outputs/apk/release/app-release-unsigned.apk
+          unset DEV_KEYSTORE_PASSWORD
+          "$build_tools/apksigner" verify --verbose --print-certs "$apk"
+          badging=$("$build_tools/aapt" dump badging "$apk")
+          grep -q "^package: name='in\.whiterobe\.meditation\.dev' " <<< "$badging"
+          grep -Fxq "application-label:'White Robe_Development'" <<< "$badging"
+          if grep -Fxq 'application-debuggable' <<< "$badging"; then
+            echo 'Development APK must be a non-debuggable release build.' >&2
+            exit 1
+          fi
+          sha256sum "$apk" > "$apk.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: White_Robe_Development
+          path: |
+            White_Robe_Development.apk
+            White_Robe_Development.apk.sha256
+          if-no-files-found: error
+          retention-days: 30

@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
     private boolean dark; private String appearance="system";
     private static final int TODAY=0,LIBRARY=1,HISTORY=2,SETTINGS=3,SESSION=4;
     private static final int FOLDER=11,FILE=12,PORTRAIT=13,EXPORT=14,COPY_FOLDER=15,DISCOURSE_PLAYER=16;
-    private Store store;private Updater updater;private OfflineCollections.Job copyJob;private CancellationSignal offlineScan;
+    private Store store;private OfflineCollections.Job copyJob;private CancellationSignal offlineScan;
     private JSONObject config,manualConfig,manualDraft;private String draftDate="";private boolean manual=false,editingManual=false,busy=false;
     private int tab=0,pickStage,pickIndex,stageDetail=-1,wizardStep=-1;private boolean pickClosing,pickManual,planReady=false;
     private String language="en";
@@ -51,7 +51,7 @@ public final class MainActivity extends Activity {
         SURFACE_LOW=p.surfaceLow;SELECTED=p.surfaceSelected;ON_SECONDARY=p.onSecondary;HIGHLIGHT=p.highlight;ON_HIGHLIGHT=p.onHighlight;WARNING=p.warning;ERROR=p.error;
         bodyFont=getResources().getFont(R.font.pt_sans);boldFont=getResources().getFont(R.font.pt_sans_bold);
         headlineFont=getResources().getFont(R.font.noto_serif);monoFont=getResources().getFont(R.font.source_code_pro);
-        config=store.config();updater=new Updater(this,store);language=UiText.supported(store.prefs.getString("language","en"));
+        config=store.config();language=UiText.supported(store.prefs.getString("language","en"));
         String date=new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date());
         if(date.equals(store.prefs.getString("manualDate",""))&&store.prefs.contains("manualConfig")){
             manualConfig=Store.obj(store.prefs.getString("manualConfig","{}"));manual=store.prefs.getBoolean("manual",false);
@@ -70,10 +70,6 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         // The window decor must exist before querying its insets controller.
         render();applySystemBarAppearance();handler.post(refresh);
-        long day=System.currentTimeMillis()/86400000L;
-        if(config.optBoolean("autoCheck",true)&&store.prefs.getLong("lastCheckDay",-1)!=day&&!PlaybackService.active){
-            store.prefs.edit().putLong("lastCheckDay",day).apply();updater.check(true);
-        }
     }
     private void applySystemBarAppearance(){
         // getDecorView initializes the decor safely. View.getWindowInsetsController
@@ -1095,8 +1091,6 @@ public final class MainActivity extends Activity {
         LinearLayout choices=horizontal();choices.setBackground(bg(CARD,12));choices.setPadding(dp(4),dp(4),dp(4),dp(4));
         for(int i=0;i<Appearance.MODES.length;i++){final int index=i;Button b=button(i==2?"System":Appearance.LABELS[i],false,()->selectAppearance(Appearance.MODES[index]));b.setTextSize(13);b.setBackground(ripple(bg(Appearance.index(appearance)==i?SELECTED:Color.TRANSPARENT,8),8));b.setSelected(Appearance.index(appearance)==i);weight(choices,b,0);}add(appearanceContent,choices,8);
         settingsRow(appearanceCard,"Language",UiText.LANGUAGE_NAMES[UiText.languageIndex(language)],this::selectLanguage);
-        String version="";try{version=tr("Version")+" "+getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
-        settingsRow(appearanceCard,"Check for updates",version,()->updater.check(false));
         settingsRow(appearanceCard,"Run setup again","",()->{discardDraft();stageDetail=-1;wizardGo(0);});
         add(body,bold("Meditation",13,MUTED),20);LinearLayout session=grouped(body,8);
         settingsRow(session,"Celebration time",sessionTime(config),()->{
@@ -1116,10 +1110,6 @@ public final class MainActivity extends Activity {
         settingsRow(look,"Choose built-in portrait","",this::chooseBuiltInPortrait);
         settingsRow(look,"Restore default portrait","",()->{store.prefs.edit().remove("portrait").putInt("builtInPortrait",0).apply();toast("Default portrait restored");render();});
         settingsRow(look,"Photo credit","",()->new AlertDialog.Builder(this).setTitle(tr("Photo credit")).setMessage("Osho Rajneesh 2.jpg & 3.jpg — Jayendra Lashkari, CC BY-SA 3.0.\nRajneesh and disciples at Poona in 1977.jpg — Redheylin, CC0 1.0.\nWikimedia Commons.").setNegativeButton(tr("Close"),null).setPositiveButton(tr("Photo sources"),(d,w)->open("https://github.com/"+Updater.REPO+"/blob/main/PHOTO_CREDITS.md")).show());
-        add(body,bold("Application updates",13,MUTED),20);LinearLayout updates=grouped(body,8);
-        CheckBox auto=new CheckBox(this);auto.setText(tr("Automatically check on app launch"));auto.setChecked(config.optBoolean("autoCheck",true));auto.setTextColor(WHITE);auto.setTypeface(bodyFont);auto.setMinHeight(dp(48));auto.setPadding(dp(12),dp(4),dp(12),dp(4));
-        auto.setOnCheckedChangeListener((v,on)->{Store.put(config,"autoCheck",on);store.save(config);});add(updates,auto,0);
-        settingsRow(updates,"Official GitHub releases","",()->open(Updater.RELEASE));
         add(body,bold("Troubleshooting",13,MUTED),20);LinearLayout help=grouped(body,8);
         settingsRow(help,"View / export logs","Diagnostics are local, limited to 500 events, and exclude audio filenames and file locations.",this::diagnostics);
         settingsRow(help,"Clear troubleshooting log","",()->new AlertDialog.Builder(this).setTitle(tr("Clear diagnostic log?")).setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Clear"),(d,w)->{store.prefs.edit().remove("diagnostics").apply();toast("Log cleared");}).show());

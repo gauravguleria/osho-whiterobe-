@@ -36,6 +36,9 @@ public final class MainActivity extends Activity {
     private String language="en";
     private static final int[] PORTRAITS={R.drawable.osho_portrait,R.drawable.osho_portrait2,R.drawable.osho_portrait3};
     private static final String[] STAGE_ICONS={"headphones","music","book","lotus"};
+    private View wallpaper;
+    private String cachedPortraitUri;
+    private android.graphics.Bitmap cachedPortrait;
     private LinearLayout root,body,playerBox,previewBox,startDock,modeActions,queueBox; private TextView stageCounter; private long renderedQueue=-1; private String renderedStatus="";  private TextView nowTitle,nowStatus,nowTime;private SeekBar progress;
     private FrameLayout pauseButton,rewindButton;private Button startButton;private boolean draggingSeek,wasRunning;private long dragToken,dragDuration;private final Handler handler=new Handler(Looper.getMainLooper());
     private int renderId=0,previewGeneration=0,previewFailureStage=-1;private String previewPlan="",previewDate="";private long startingAt=0;
@@ -170,18 +173,18 @@ public final class MainActivity extends Activity {
     }
     private void render(){
         renderId++;previewPlan="";previewDate="";playerBox=null;startButton=null;startDock=null;previewBox=null;modeActions=null;queueBox=null;draggingSeek=false;planReady=false;previewFailureStage=-1;renderedQueue=-1;renderedStatus="";
-        wasRunning=PlaybackService.active;root=vertical();root.setBackgroundColor(BG);
+        wasRunning=PlaybackService.active;root=vertical();wallpaper=null;
         if(Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,insets)->{
             android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;
         });
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);
         body=vertical();body.setPadding(dp(20),dp(16),dp(20),dp(16));scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
-        if(wizardStep>=0){setContentView(root);wizard();return;}
+        if(wizardStep>=0){mountRoot();wizard();return;}
         if(tab==TODAY||tab==LIBRARY&&!editingManual&&stageDetail<0)mainHeader();
         switch(tab){case TODAY:home();break;case LIBRARY:library();break;case HISTORY:history();break;case SESSION:session();break;default:settings();}
         if(tab==TODAY){
-            startDock=vertical();startDock.setPadding(dp(20),dp(8),dp(20),dp(16));
+            startDock=vertical();startDock.setBackgroundColor(BG);startDock.setPadding(dp(20),dp(8),dp(20),dp(16));
             startButton=button(PlaybackService.active?"Return to session":"Preparing…",true,()->{
                 if(PlaybackService.active){tab=SESSION;render();}
                 else if(planReady)startMeditation();else continueSetup();
@@ -191,9 +194,32 @@ public final class MainActivity extends Activity {
                 if(manual)weight(modeActions,button("Use Auto",false,()->{manual=false;saveManual();render();}),8);add(startDock,modeActions,8);}
             root.addView(startDock);
         }
-        setContentView(root);
+        mountRoot();
         if(tab==TODAY){if(!PlaybackService.active)preview();refreshPlayer();}
         else if(tab==SESSION)refreshPlayer();
+    }
+    // The image is a non-interactive decorative layer, behind the actual controls.
+    // The player has its own focused portrait rather than a second background image.
+    private void mountRoot(){
+        FrameLayout surface=new FrameLayout(this);surface.setBackgroundColor(BG);
+        if(wizardStep>=0||tab!=SESSION){
+            FrameLayout backdrop=new FrameLayout(this);
+            int h=Math.max(240,Math.min(400,getResources().getConfiguration().screenWidthDp));
+            FrameLayout.LayoutParams area=new FrameLayout.LayoutParams(-1,dp(h),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+            area.bottomMargin=dp(40);
+            ImageView faded=new ImageView(this);setPortrait(faded,0);
+            android.graphics.ColorMatrix gray=new android.graphics.ColorMatrix();gray.setSaturation(0);
+            faded.setColorFilter(new android.graphics.ColorMatrixColorFilter(gray));faded.setAlpha(dark?.12f:.085f);
+            faded.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            backdrop.addView(faded,new FrameLayout.LayoutParams(-1,-1));
+            View blend=new View(this);blend.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{BG,Color.TRANSPARENT,Color.TRANSPARENT,BG}));
+            backdrop.addView(blend,new FrameLayout.LayoutParams(-1,-1));
+            backdrop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            backdrop.setClickable(false);backdrop.setFocusable(false);
+            wallpaper=backdrop;wallpaper.setVisibility(store.prefs.getBoolean("showBackgroundPortrait",true)?View.VISIBLE:View.GONE);
+            surface.addView(backdrop,area);
+        }
+        surface.addView(root,new FrameLayout.LayoutParams(-1,-1));setContentView(surface);
     }
     private void navigate(int target){discardDraft();stageDetail=-1;tab=target;render();}
     private void mainHeader(){
@@ -209,12 +235,36 @@ public final class MainActivity extends Activity {
         weight(row,heading(title,20),8);row.addView(portrait(2),new LinearLayout.LayoutParams(dp(36),dp(36)));add(body,row,0);
     }
     private ImageView portrait(int offset){
-        ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        int choice=Math.max(0,Math.min(PORTRAITS.length-1,store.prefs.getInt("builtInPortrait",0)));
-        int fallback=PORTRAITS[(choice+offset)%PORTRAITS.length];image.setImageResource(fallback);
-        String custom=store.prefs.getString("portrait","");
-        if(!custom.isEmpty())try{image.setImageURI(Uri.parse(custom));if(image.getDrawable()==null)image.setImageResource(fallback);}catch(Exception e){image.setImageResource(fallback);}
+        ImageView image=new ImageView(this);setPortrait(image,offset);
         image.setBackground(border(CARD,12,OUTLINE));image.setClipToOutline(true);image.setContentDescription(tr("Portrait of Osho"));return image;
+    }
+    private void setPortrait(ImageView image,int offset){
+        int choice=Math.max(0,Math.min(PORTRAITS.length-1,store.prefs.getInt("builtInPortrait",0)));
+        int index=(choice+offset)%PORTRAITS.length;
+        image.setImageResource(PORTRAITS[index]);
+        image.setScaleType(index==2?ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP);
+        String custom=store.prefs.getString("portrait","");
+        if(!custom.equals(cachedPortraitUri)){
+            cachedPortraitUri=custom;cachedPortrait=null;
+            if(!custom.isEmpty())try{
+                Uri uri=Uri.parse(custom);
+                // Decode at display resolution once, not once per thumbnail/background.
+                if(Build.VERSION.SDK_INT>=28){
+                    cachedPortrait=android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,source)->{
+                        android.util.Size size=info.getSize();
+                        float scale=Math.min(1f,768f/Math.max(size.getWidth(),size.getHeight()));
+                        decoder.setTargetSize(Math.max(1,Math.round(size.getWidth()*scale)),Math.max(1,Math.round(size.getHeight()*scale)));
+                    });
+                }else{
+                    android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();options.inJustDecodeBounds=true;
+                    try(InputStream in=getContentResolver().openInputStream(uri)){android.graphics.BitmapFactory.decodeStream(in,null,options);}
+                    options.inJustDecodeBounds=false;options.inSampleSize=1;
+                    while(Math.max(options.outWidth,options.outHeight)/options.inSampleSize>1024)options.inSampleSize*=2;
+                    try(InputStream in=getContentResolver().openInputStream(uri)){cachedPortrait=android.graphics.BitmapFactory.decodeStream(in,null,options);}
+                }
+            }catch(Exception ignored){cachedPortrait=null;}
+        }
+        if(cachedPortrait!=null){image.setImageBitmap(cachedPortrait);image.setScaleType(ImageView.ScaleType.CENTER_CROP);}
     }
     private void toggleTheme(){selectAppearance(dark?"light":"dark");}
     private void selectAppearance(String mode){if(mode.equals(appearance))return;store.prefs.edit().putString("appearance",mode).apply();recreate();}
@@ -271,7 +321,9 @@ public final class MainActivity extends Activity {
         LinearLayout center=vertical();center.setGravity(Gravity.CENTER_HORIZONTAL);
         // Reserve breathing room on tall screens but allow the queue to scroll on compact phones.
         int screenHeight=getResources().getConfiguration().screenHeightDp;
-        ImageView photo=portrait(1);LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(dp(80),dp(80));pp.gravity=Gravity.CENTER_HORIZONTAL;pp.topMargin=dp(Math.max(16,Math.min(80,(screenHeight-600)/3)));center.addView(photo,pp);
+        int photoHeight=Math.max(100,Math.min(160,(screenHeight-380)/2));
+        int photoWidth=Math.min((int)(photoHeight*1.35f),getResources().getConfiguration().screenWidthDp-48);
+        ImageView photo=portrait(0);LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(dp(photoWidth),dp(photoHeight));pp.gravity=Gravity.CENTER_HORIZONTAL;pp.topMargin=dp(Math.max(10,Math.min(28,(screenHeight-600)/5)));center.addView(photo,pp);
         playerBox=vertical();playerBox.setGravity(Gravity.CENTER_HORIZONTAL);
         nowStatus=bold("Preparing…",12,ON_HIGHLIGHT);statusPill(nowStatus,true);nowStatus.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams pill=new LinearLayout.LayoutParams(-2,-2);pill.topMargin=dp(8);playerBox.addView(nowStatus,pill);
@@ -597,7 +649,7 @@ public final class MainActivity extends Activity {
                     .setItems(new String[]{tr("Playback duration")+": "+durationLabel(row),tr("Browse discourses on OshoWorld")},(d,w)->{if(w==0)changeDuration(row);else open("https://oshoworld.com/");}).setNegativeButton(tr("Cancel"),null).show()),8);}
             }
         }
-        LinearLayout bottom=vertical();bottom.setPadding(dp(20),dp(6),dp(20),dp(12));LinearLayout buttons=horizontal();
+        LinearLayout bottom=vertical();bottom.setBackgroundColor(BG);bottom.setPadding(dp(20),dp(6),dp(20),dp(12));LinearLayout buttons=horizontal();
         if(wizardStep>0)weight(buttons,button("Back",false,()->wizardGo(wizardStep-1)),0);
         wizardNext=button(wizardStep==0?"Begin setup":wizardStep==4?"Finish setup":"Next",true,()->{
             if(!wizardFolderReady)return;
@@ -833,7 +885,7 @@ public final class MainActivity extends Activity {
             if(!"content".equals(uri.getScheme()))throw new SecurityException("Invalid document URI");
             if((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)==0)throw new SecurityException("Read access not granted");
             getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            if(request==PORTRAIT){store.prefs.edit().putString("portrait",uri.toString()).apply();render();return;}
+            if(request==PORTRAIT){cachedPortraitUri=null;store.prefs.edit().putString("portrait",uri.toString()).apply();render();return;}
             if(request!=FILE&&request!=FOLDER)return;
             if(pickManual&&(!editingManual||!Store.today().equals(draftDate))){discardDraft();navigate(TODAY);return;}
             JSONObject cfg=editConfig();JSONArray rows=pickClosing?cfg.optJSONArray("closing"):store.rows(cfg,pickStage);
@@ -911,9 +963,11 @@ public final class MainActivity extends Activity {
         settingsRow(session,"Load profile","",this::loadProfile);
         add(body,bold("Portrait of Osho",13,MUTED),20);LinearLayout look=grouped(body,8);
         settingsRow(look,"Choose Osho portrait","Use a portrait you own or have permission to use.",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),PORTRAIT));
+        CheckBox background=new CheckBox(this);background.setText(tr("Show background portrait"));background.setTextColor(WHITE);background.setTypeface(bodyFont);background.setMinHeight(dp(48));background.setPadding(dp(12),dp(4),dp(12),dp(4));background.setChecked(store.prefs.getBoolean("showBackgroundPortrait",true));
+        background.setOnCheckedChangeListener((v,on)->{store.prefs.edit().putBoolean("showBackgroundPortrait",on).apply();if(wallpaper!=null)wallpaper.setVisibility(on?View.VISIBLE:View.GONE);});add(look,background,0);
         settingsRow(look,"Choose built-in portrait","",this::chooseBuiltInPortrait);
         settingsRow(look,"Restore default portrait","",()->{store.prefs.edit().remove("portrait").putInt("builtInPortrait",0).apply();toast("Default portrait restored");render();});
-        settingsRow(look,"Photo credit","",()->new AlertDialog.Builder(this).setTitle(tr("Photo credit")).setMessage("Osho Rajneesh 2.jpg & 3.jpg — Jayendra Lashkari, CC BY-SA 3.0.\nOsho Rajneesh 1.jpg — Rob Bogaerts / Anefo, CC0 1.0.\nWikimedia Commons.").setNegativeButton(tr("Close"),null).setPositiveButton(tr("Photo sources"),(d,w)->open("https://github.com/"+Updater.REPO+"/blob/main/PHOTO_CREDITS.md")).show());
+        settingsRow(look,"Photo credit","",()->new AlertDialog.Builder(this).setTitle(tr("Photo credit")).setMessage("Osho Rajneesh 2.jpg & 3.jpg — Jayendra Lashkari, CC BY-SA 3.0.\nRajneesh and disciples at Poona in 1977.jpg — Redheylin, CC0 1.0.\nWikimedia Commons.").setNegativeButton(tr("Close"),null).setPositiveButton(tr("Photo sources"),(d,w)->open("https://github.com/"+Updater.REPO+"/blob/main/PHOTO_CREDITS.md")).show());
         add(body,bold("Application updates",13,MUTED),20);LinearLayout updates=grouped(body,8);
         CheckBox auto=new CheckBox(this);auto.setText(tr("Automatically check on app launch"));auto.setChecked(config.optBoolean("autoCheck",true));auto.setTextColor(WHITE);auto.setTypeface(bodyFont);auto.setMinHeight(dp(48));auto.setPadding(dp(12),dp(4),dp(12),dp(4));
         auto.setOnCheckedChangeListener((v,on)->{Store.put(config,"autoCheck",on);store.save(config);});add(updates,auto,0);
@@ -928,7 +982,7 @@ public final class MainActivity extends Activity {
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Choose built-in portrait")).setView(gallery).setNegativeButton(tr("Cancel"),null).create();
         LinearLayout row=horizontal();
         for(int i=0;i<PORTRAITS.length;i++){
-            final int photo=i;ImageView picture=new ImageView(this);picture.setImageResource(PORTRAITS[i]);picture.setScaleType(ImageView.ScaleType.CENTER_CROP);picture.setBackground(bg(CARD2,12));picture.setClipToOutline(true);
+            final int photo=i;ImageView picture=new ImageView(this);picture.setImageResource(PORTRAITS[i]);picture.setScaleType(i==2?ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP);picture.setBackground(bg(CARD2,12));picture.setClipToOutline(true);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(112),1);lp.leftMargin=dp(i==0?0:6);row.addView(picture,lp);
             tap(picture,()->{store.prefs.edit().remove("portrait").putInt("builtInPortrait",photo).apply();dialog.dismiss();render();},tr("Portrait of Osho")+" "+(i+1));
         }

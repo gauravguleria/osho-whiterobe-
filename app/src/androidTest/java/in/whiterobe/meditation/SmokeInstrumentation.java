@@ -51,7 +51,7 @@ public final class SmokeInstrumentation extends Instrumentation {
             getTargetContext().startActivity(launch);
             if ("initial".equals(phase)) {
                 tap("Skip setup"); tap("Discourses"); find("No discourse series yet");
-                tap("Browse catalogue"); tap("All collections"); find("A Bird on the Wing · 11"); tap("Close");
+                tap("Browse catalogue"); tap("All collections"); await("Selected listings from OshoWorld.", true, false); tap("Close");
                 tap("Saved offline series");
                 // Dialog rows can expose text on a non-clickable child; use its parent.
                 tapDialog("Smoke series");

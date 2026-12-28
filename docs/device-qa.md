@@ -22,7 +22,7 @@ Use only recordings you are allowed to possess. Test without network access afte
 - Test missing/revoked local files, interrupted import, duplicate filenames in different subfolders, nearly full storage and a large collection. Failed or cancelled copies must not replace the currently assigned source.
 - Check large font (130%), light/dark and TalkBack at 360dp and 412dp widths; ensure player controls, long talk titles and dialog buttons remain accessible.
 - On an official signed build with a newer release available, open **Check for updates**. **Later** keeps you in the app. **View release** opens the official GitHub release page. An automatic notification follows the same flow.
-- Browse the native catalogue and select several entries. Close returns to the originating screen. Catalogue entries identify recordings and contain no audio.
+- Browse the native catalogue categories and open All collections. Close returns to the originating screen. Catalogue entries identify recordings and contain no audio.
 - Tap Add folder, grant an accessible parent folder, and select audio subfolders under different branches. Back returns to the parent and keeps pending choices. Cancel closes the selection without adding rows. Confirm adds each selected folder. Test existing direct file picks, shared saved offline collections and copies. Files on a laptop must first be transferred or made available through a trusted Android document provider.
 
 Release only after the real-device acceptance check and user approval. No external audio is included in the APK.

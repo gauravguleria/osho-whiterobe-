@@ -5,7 +5,6 @@ import android.app.AlertDialog;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.Function;
 
@@ -30,68 +29,39 @@ final class AudioCatalogue {
 
     private final Activity activity;
     private final Function<String, String> translate;
-    private final Runnable saved;
-    private final Runnable addFolders;
-    private final Runnable saveOffline;
     private final String[][] groups;
-    private final LinkedHashSet<String> selected = new LinkedHashSet<>();
 
-    AudioCatalogue(Activity activity, int stage, Function<String, String> translate, Runnable saved, Runnable addFolders, Runnable saveOffline) {
+    AudioCatalogue(Activity activity, int stage, Function<String, String> translate) {
         this.activity = activity;
         this.translate = translate;
-        this.saved = saved;
-        this.addFolders = addFolders;
-        this.saveOffline = saveOffline;
         groups = stage == 2 ? DISCOURSES : MUSIC[stage];
     }
 
     void show() {
-        String[] categories = new String[groups.length + (saveOffline == null ? 2 : 3)];
-        categories[0] = translate.apply("Saved offline collections");
-        categories[1] = translate.apply("All collections");
-        for (int i = 0; i < groups.length; i++) categories[i + 2] = translate.apply(groups[i][0]);
-        if (saveOffline != null) categories[categories.length - 1] = translate.apply("Save a local folder offline");
+        String[] categories = new String[groups.length + 1];
+        categories[0] = translate.apply("All collections");
+        for (int i = 0; i < groups.length; i++) categories[i + 1] = translate.apply(groups[i][0]);
         new AlertDialog.Builder(activity).setTitle(translate.apply("Browse catalogue"))
-                .setItems(categories, (dialog, which) -> {
-                    if (which == 0) saved.run();
-                    else if (saveOffline != null && which == categories.length - 1) saveOffline.run();
-                    else entries(which == 1 ? -1 : which - 2);
-                }).setNegativeButton(translate.apply("Close"), null).show();
+                .setItems(categories, (dialog, which) -> entries(which - 1))
+                .setNegativeButton(translate.apply("Close"), null).show();
     }
 
     private void entries(int group) {
-        List<String> entries = new ArrayList<>();
-        if (group < 0) {
-            for (String[] g : groups) entries.addAll(Arrays.asList(g).subList(1, g.length));
-        } else {
-            entries.addAll(Arrays.asList(groups[group]).subList(1, groups[group].length));
+        List<String> lines = new ArrayList<>();
+        lines.add(translate.apply("Selected listings from OshoWorld. Download availability has not been verified."));
+        for (int i = 0; i < groups.length; i++) {
+            if (group >= 0 && i != group) continue;
+            lines.add("");
+            if (group < 0) lines.add(translate.apply(groups[i][0]));
+            lines.addAll(Arrays.asList(groups[i]).subList(1, groups[i].length));
         }
-        boolean[] checked = new boolean[entries.size()];
-        for (int i = 0; i < entries.size(); i++) checked[i] = selected.contains(entries.get(i));
         AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle(translate.apply(group < 0 ? "All collections" : groups[group][0]))
-                .setMultiChoiceItems(entries.toArray(new String[0]), checked, (ignored, which, on) -> {
-                    if (on) selected.add(entries.get(which));
-                    else selected.remove(entries.get(which));
-                })
+                .setMessage(String.join("\n", lines))
                 .setNegativeButton(translate.apply("Close"), null)
                 .setNeutralButton(translate.apply("Back"), (ignored, which) -> show())
-                .setPositiveButton(translate.apply("Selected collections"), (ignored, which) -> summary(group))
                 .create();
         dialog.setOnCancelListener(ignored -> show());
-        dialog.show();
-    }
-
-    private void summary(int group) {
-        String message = translate.apply("OshoWorld catalogue preview. Add audio files you can access on this device.");
-        if (!selected.isEmpty()) message += "\n\n" + String.join("\n", selected);
-        AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(translate.apply("Selected collections")).setMessage(message)
-                .setNegativeButton(translate.apply("Close"), null)
-                .setNeutralButton(translate.apply("Back"), (ignored, which) -> entries(group))
-                .setPositiveButton(translate.apply("Add folder"), (ignored, which) -> addFolders.run())
-                .create();
-        dialog.setOnCancelListener(ignored -> entries(group));
         dialog.show();
     }
 }

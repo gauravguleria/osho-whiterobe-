@@ -625,7 +625,7 @@ public final class MainActivity extends Activity {
                 if(rows.length()==0){rows.put(Store.row(stage==2,stage==0?10:stage==2?50:0));store.save(config);}
                 JSONObject row=rows.optJSONObject(0);
                 Button choose=secondaryButton(stage==2?"Choose discourse folder":"Choose music folder",()->pick(stage,0,false,FOLDER));buttonIcon(choose,stage==2?"Choose discourse folder":"Choose music folder",R.drawable.symbol_folder_open,ON_SECONDARY);add(body,choose,16);
-                add(body,textButton("Browse catalogue",()->browseCatalogue(stage,0)),4);
+                add(body,textButton("Browse catalogue",()->browseCatalogue(stage)),4);
                 LinearLayout c=card(body),statusRow=horizontal(),sourceLabels=vertical();
                 add(sourceLabels,text(row.optBoolean("silence")||!row.optString("file").isEmpty()?"Selected audio":"Selected folder",12,MUTED),0);add(sourceLabels,text(sourceName(row),16,WHITE),4);
                 TextView count=text(stage==1?"Auto-cycles daily":durationLabel(row),12,MUTED);add(sourceLabels,count,4);weight(statusRow,sourceLabels,0);
@@ -753,7 +753,11 @@ public final class MainActivity extends Activity {
         LinearLayout addSources=horizontal();
         Button folder=secondaryButton("Add folder",()->pickNewSource(stageIndex,stageIndex<3?BATCH_FOLDERS:FOLDER));buttonIcon(folder,"Add folder",R.drawable.symbol_folder_open,ON_SECONDARY);folder.setTextSize(13);
         Button file=button("Add file",false,()->pickNewSource(stageIndex,FILE));file.setTextSize(13);weight(addSources,folder,0);weight(addSources,file,8);add(body,addSources,16);
-        if(stageIndex<3)add(body,textButton("Browse catalogue",()->browseCatalogue(stageIndex,-1)),4);
+        if(stageIndex<3){
+            add(body,textButton("Browse catalogue",()->browseCatalogue(stageIndex)),4);
+            add(body,textButton("Saved offline collections",()->chooseSavedOffline(stageIndex,-1)),4);
+            add(body,textButton("Save a local folder offline",()->pickNewSource(stageIndex,COPY_FOLDER)),4);
+        }
         LinearLayout sourceHeader=horizontal();
         weight(sourceHeader,bold("Audio sources",13,MUTED),0);
         sourceHeader.addView(textButton("Add silence",()->addSilenceSource(stageIndex)));
@@ -922,11 +926,8 @@ public final class MainActivity extends Activity {
             if(pickClosing&&!hadSource){addClosingCategory(cfg,pickIndex);}
             saveEdit();store.log("INFO","Audio source selected");render();
     }
-    private void browseCatalogue(int stage,int index){
-        new AudioCatalogue(this,stage,this::tr,()->chooseSavedOffline(stage,index),
-                ()->pickNewSource(stage,BATCH_FOLDERS),()->{
-                    if(index<0)pickNewSource(stage,COPY_FOLDER);else pick(stage,index,false,COPY_FOLDER);
-                }).show();
+    private void browseCatalogue(int stage){
+        new AudioCatalogue(this,stage,this::tr).show();
     }
     private void selectFolders(Uri tree){
         int stage=pickStage,generation=renderId;

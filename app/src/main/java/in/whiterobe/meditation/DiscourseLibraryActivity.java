@@ -130,8 +130,7 @@ public final class DiscourseLibraryActivity extends Activity {
         if(loading)return;
         add(content,action("Add folder",true,()->pick(true)),12);
         add(content,action("Add file",false,()->pick(false)),4);
-        add(content,action("Browse catalogue",false,()->new AudioCatalogue(this,2,this::tr,
-                this::chooseSavedOffline,()->pick(true),null).show()),4);
+        add(content,action("Browse catalogue",false,()->new AudioCatalogue(this,2,this::tr).show()),4);
         add(content,action("Saved offline series",false,this::chooseSavedOffline),4);
         if(!configuredSources().isEmpty())add(content,action("Add from meditation",false,this::chooseConfiguredSource),4);
     }
